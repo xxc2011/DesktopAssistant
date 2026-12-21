@@ -29,7 +29,7 @@
 
 - **🗂️ Smart Desktop Boxes & Categories**: Built-in `System` (This PC, Network, Recycle Bin, Documents, Pictures, Downloads, Control Panel), `Programs`, `Documents`, `Folders`, `Images`, `Archives`, `Recent N Days`, `Other`, plus custom wildcard rules, pinned boxes, edge auto-hide, single/double-click open toggle, and 10 frosted themes with per-panel opacity, custom font, and independent UI/icon scaling.
 - **🔍 Instant Search (`Double-Ctrl`) & In-Document Content Search**:
-  - Prioritizes **NTFS USN** ultra-fast scanning (disk-friendly on large 4TB HDDs) with Chinese Pinyin & mixed fuzzy matching.
+  - Prioritizes **NTFS USN** ultra-fast scanning (disk-friendly on mechanical HDDs) with Chinese Pinyin & mixed fuzzy matching.
   - Searches inside `.docx`, `.doc`, `.wps`, `.xlsx`, `.xls`, `.pptx`, `.pdf`, `.txt`, `.md`, and source code files.
   - Rich previewer with syntax highlighting, image wheel zoom, encrypted archive inspection, and optional side-by-side **QuickLook** preview on `Space`.
 - **🧹 PC Cleaner Master (35+ Rules + Space Analyzer + Lossless Chat Migration)**:

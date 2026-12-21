@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""
+Desktop Assistant automated release publisher.
+Reads secrets ONLY from OS environment / HKCU\\Environment (never stored in repo):
+  - VT_API_KEY   : VirusTotal v3 API key (for uploading DesktopAssistant.exe)
+  - DA_CF_TOKEN  : Cloudflare API Token with R2 Edit + Pages Edit permissions
+"""
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+ROOT = Path(r"F:\deskhelprust")
+EXE_PATH = ROOT / "target" / "release" / "DesktopAssistant.exe"
+WEBSITE_DIR = ROOT / "website"
+
+CF_ACCOUNT_ID = "9856f0e4a632d06ef1b8e01958396c37"
+CF_R2_BUCKET = "desktopassistant"
+CF_R2_KEY = "DesktopAssistant.exe"
+CF_R2_MAX_EXE_COUNT = 20
+CF_PAGES_PROJECT = "desktopassistant"
+
+
+def read_workspace_version() -> str:
+    cargo_toml = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml, flags=re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
+def parse_version_tuple(ver: str) -> tuple[int, ...]:
+    nums = [int(x) for x in re.findall(r"\d+", ver)]
+    return tuple(nums) if nums else (0,)
+
+
+def get_secret(name: str) -> str:
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as key:
+                v, _ = winreg.QueryValueEx(key, name)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+        except OSError:
+            pass
+    return ""
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def upload_virustotal_file(target_path: Path) -> bool:
+    api_key = get_secret("VT_API_KEY")
+    if not api_key:
+        print("[VT] ERROR: VT_API_KEY not found in environment or HKCU\\Environment.")
+        return False
+    if not target_path.exists():
+        print(f"[VT] ERROR: {target_path} not found.")
+        return False
+
+    digest = sha256_file(target_path)
+    size_mb = target_path.stat().st_size / (1024 * 1024)
+    print(f"[VT] File: {target_path.name} ({size_mb:.2f} MB), SHA256={digest.upper()}")
+
+    boundary = f"----DABoundary{uuid.uuid4().hex}"
+    data = target_path.read_bytes()
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{target_path.name}"\r\n'
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://www.virustotal.com/api/v3/files",
+        data=body,
+        method="POST",
+        headers={
+            "x-apikey": api_key,
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            analysis_id = payload.get("data", {}).get("id", "")
+            print(f"[VT] Uploaded OK ({target_path.name})! analysis_id={analysis_id}")
+            print(f"[VT] Report URL: https://www.virustotal.com/gui/file/{digest}")
+            return True
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")[:300]
+        print(f"[VT] HTTP {e.code} ({target_path.name}): {err_body}")
+        return False
+    except Exception as e:
+        print(f"[VT] Failed ({target_path.name}): {e}")
+        return False
+
+
+def upload_virustotal() -> bool:
+    return upload_virustotal_file(EXE_PATH)
+
+
+def r2_put_object(token: str, key: str, data: bytes) -> bool:
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+        f"/r2/buckets/{CF_R2_BUCKET}/objects/{key}"
+    )
+    print(f"[R2] Uploading {len(data):,} bytes -> r2://{CF_R2_BUCKET}/{key} ...")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="PUT",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/vnd.microsoft.portable-executable",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+            print(f"[R2] HTTP {resp.status} OK ({key}): {text[:200]}")
+            return True
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")[:300]
+        print(f"[R2] HTTP {e.code} ({key}): {err_body}")
+        return False
+    except Exception as e:
+        print(f"[R2] Failed ({key}): {e}")
+        return False
+
+
+def r2_prune_old_exes(token: str, max_exe_count: int = CF_R2_MAX_EXE_COUNT) -> None:
+    list_url = (
+        f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+        f"/r2/buckets/{CF_R2_BUCKET}/objects"
+    )
+    req = urllib.request.Request(list_url, headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as e:
+        print(f"[R2] Prune list warning: {e}")
+        return
+
+    objs = payload.get("result") or []
+    # Only count & prune DesktopAssistant*.exe; never prune auxiliary module CleanerMaster.exe
+    exe_keys = [
+        o.get("key", "")
+        for o in objs
+        if o.get("key", "").lower().startswith("desktopassistant")
+        and o.get("key", "").lower().endswith(".exe")
+    ]
+    if len(exe_keys) <= max_exe_count:
+        print(f"[R2] Total .exe count={len(exe_keys)} (limit {max_exe_count}), no prune needed.")
+        return
+
+    versioned = []
+    for k in exe_keys:
+        m = re.match(r"^DesktopAssistant(.+)\.exe$", k, flags=re.IGNORECASE)
+        if m and k.lower() != "desktopassistant.exe":
+            versioned.append((parse_version_tuple(m.group(1)), k))
+
+    # Keep DesktopAssistant.exe + newest (max_exe_count - 1) versioned exes
+    keep_versioned = max(0, max_exe_count - (1 if "DesktopAssistant.exe" in exe_keys else 0))
+    versioned.sort(key=lambda x: x[0], reverse=True)
+    to_delete = [k for _, k in versioned[keep_versioned:]]
+    for k in to_delete:
+        del_url = (
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
+            f"/r2/buckets/{CF_R2_BUCKET}/objects/{k}"
+        )
+        dreq = urllib.request.Request(
+            del_url, method="DELETE", headers={"Authorization": f"Bearer {token}"}
+        )
+        try:
+            with urllib.request.urlopen(dreq, timeout=60) as resp:
+                print(f"[R2] Pruned old exe {k} -> HTTP {resp.status}")
+        except Exception as e:
+            print(f"[R2] Failed to prune {k}: {e}")
+
+
+def upload_r2() -> bool:
+    token = get_secret("DA_CF_TOKEN")
+    if not token:
+        print("[R2] ERROR: DA_CF_TOKEN not found in environment or HKCU\\Environment.")
+        return False
+    if not EXE_PATH.exists():
+        print(f"[R2] ERROR: {EXE_PATH} not found.")
+        return False
+
+    data = EXE_PATH.read_bytes()
+    ok = r2_put_object(token, CF_R2_KEY, data)
+    ver = read_workspace_version()
+    if ver:
+        ver_key = f"DesktopAssistant{ver}.exe"
+        ok = r2_put_object(token, ver_key, data) and ok
+    r2_prune_old_exes(token, CF_R2_MAX_EXE_COUNT)
+    return ok
+
+
+def deploy_pages() -> bool:
+    token = get_secret("DA_CF_TOKEN")
+    if not token:
+        print("[Pages] ERROR: DA_CF_TOKEN not found in environment or HKCU\\Environment.")
+        return False
+    if not WEBSITE_DIR.exists():
+        print(f"[Pages] ERROR: {WEBSITE_DIR} not found.")
+        return False
+
+    env = os.environ.copy()
+    env["CLOUDFLARE_API_TOKEN"] = token
+    env["CLOUDFLARE_ACCOUNT_ID"] = CF_ACCOUNT_ID
+    env["WRANGLER_HIDE_BANNER"] = "true"
+    cmd = [
+        "npx.cmd" if sys.platform == "win32" else "npx",
+        "wrangler",
+        "pages",
+        "deploy",
+        str(WEBSITE_DIR),
+        "--project-name",
+        CF_PAGES_PROJECT,
+        "--branch",
+        "main",
+    ]
+    print(f"[Pages] Deploying {WEBSITE_DIR} -> project '{CF_PAGES_PROJECT}' ...")
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if proc.stdout:
+        print(proc.stdout.strip())
+    if proc.stderr:
+        print(proc.stderr.strip())
+    if proc.returncode != 0:
+        print(f"[Pages] Failed with exit code {proc.returncode}")
+        return False
+    print("[Pages] Deployed OK!")
+    return True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Publish Desktop Assistant release")
+    parser.add_argument("--vt", action="store_true", help="Upload DesktopAssistant.exe to VirusTotal")
+    parser.add_argument("--r2", action="store_true", help="Upload exes to Cloudflare R2")
+    parser.add_argument("--pages", action="store_true", help="Deploy website/ to Cloudflare Pages")
+    parser.add_argument("--all", action="store_true", help="Run R2 + VirusTotal + Pages")
+    args = parser.parse_args()
+
+    do_r2 = args.all or args.r2
+    do_vt = args.all or args.vt
+    do_pages = args.all or args.pages
+    if not (do_r2 or do_vt or do_pages):
+        do_r2 = do_vt = do_pages = True
+
+    ok = True
+    if do_r2:
+        ok = upload_r2() and ok
+    if do_vt:
+        ok = upload_virustotal() and ok
+    if do_pages:
+        ok = deploy_pages() and ok
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

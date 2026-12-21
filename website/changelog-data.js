@@ -1,0 +1,400 @@
+// Shared release changelog data for Desktop Assistant (used by index.html & changelog.html)
+window.DA_CHANGELOG_HOME_LIMIT = 10;
+
+window.DA_CHANGELOG = [
+  {
+    version: "v2.4.14",
+    date: "2026-12-20",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.14.exe",
+    titleZh: "精简区域截图引导提示 · 优化截图弹窗键盘焦点响应",
+    titleEn: "Simplified Screenshot Prompt · Improved Keyboard Focus on Capture Overlays",
+    itemsZh: [
+      "区域截图提示更清爽：移除易与独立「全屏截图」热键混淆的「Ctrl+A 全屏」文字提示，并同步优化引导浮条宽度。",
+      "截图快捷键响应更稳：在区域截图与智能窗口截图打开时显式补齐键盘焦点（SetFocus），避免热键呼出时 Esc / Enter 等按键偶发无响应。"
+    ],
+    itemsEn: [
+      "Cleaner Screenshot Prompt: Removed the \"Ctrl+A fullscreen\" text from the region screenshot banner (since dedicated fullscreen capture already has its own hotkey) and tightened banner width.",
+      "Reliable Shortcut Focus: Added explicit SetFocus when opening region and smart-window capture overlays so Esc, Enter, and editing shortcuts respond consistently."
+    ]
+  },
+  {
+    version: "v2.4.13",
+    date: "2026-12-19",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.13.exe",
+    titleZh: "桌面右键「隐藏桌面窗口」实时勾选指示 · 全链路二进制安全加固（VirusTotal 69/69 零误报全绿）",
+    titleEn: "Live Checkmark for \"Hide Desktop Boxes\" · Full Binary Security Hardening (69/69 Clean on VirusTotal)",
+    itemsZh: [
+      "菜单状态清晰直观：将桌面空白处与桌面格子右键菜单中的「隐藏桌面窗口」改为带勾选状态的开关。当桌面助手窗口处于显示状态（原生桌面图标被隐藏）时自动显示勾选标记，点击隐藏桌面窗口并恢复原生图标后自动取消勾选。",
+      "全面安全加固，VirusTotal 69/69 零报毒全绿：启用微软官方 Control Flow Guard 控制流防护（GUARD_CF）、PE 合法校验和（/RELEASE）与 Intel CET 影子栈兼容（/CETCOMPAT）；将全工程老旧 keybd_event 与 GetAsyncKeyState 静态导入彻底清零并升级为现代 SendInput / GetKeyState；移除清理器中触发防篡改误判的 Windows Defender 历史目录规则并改用系统动态 CRT（体积缩至 8.71 MB），首次实现 Microsoft Defender、Kaspersky、Gridinsoft 在内的全部 69 家安全引擎 0 误报全绿通过。"
+    ],
+    itemsEn: [
+      "Clear Menu State: Changed \"Hide Desktop Boxes\" in both desktop and box right-click menus to a live checkable toggle—checked when overlay boxes are active (native icons hidden), unchecked when boxes are hidden and native desktop icons are restored.",
+      "Binary Security Hardening (69/69 Clean on VirusTotal): Enabled Windows Control Flow Guard (GUARD_CF), valid PE CheckSum (/RELEASE), and CETCOMPAT; eliminated all legacy keybd_event and GetAsyncKeyState imports in favor of SendInput / GetKeyState; removed the Windows Defender folder rule from Cleaner and linked dynamically against the standard Windows CRT (8.71 MB), achieving 0/69 detections across Microsoft Defender, Kaspersky, Gridinsoft, and every other engine on VirusTotal."
+    ]
+  },
+  {
+    version: "v2.4.12",
+    date: "2026-12-18",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.12.exe",
+    titleZh: "新建/编辑便条焕新 Direct2D 便签卡片 · 托盘与右键新增多粘贴板风格「便条」级联管理菜单（支持加密解锁保护）",
+    titleEn: "Modern Direct2D Sticky-Note Editor · Clipboard-Style Right-Click Notes Submenu with Lock Protection",
+    itemsZh: [
+      "新建/编辑便条界面重构：告别老旧灰色原生窗口与数字色块按钮，全面升级为无边框圆角 Direct2D 拟真便签卡片，内置 8 枚圆形马卡龙实色色卡（点选即刻实时预览换色）、带时间戳的可拖拽顶栏、柔光圆角标题与多行正文输入框、Ctrl+Enter 快捷保存及高清 DPI 自适应。",
+      "多粘贴板风格右键便条管理：在桌面空白右键、桌面格子右键与系统托盘右键菜单统一新增「便条 (N)」级联子菜单，列表清晰标注每条便条的「桌面 / 隐藏」状态，鼠标悬停即可预览正文卡片并快捷执行「查看 / 编辑…」「隐藏（从桌面隐藏）」「置于桌面」与「销毁」操作。",
+      "加密便条全链路解锁保护：当便条已设置密码/Windows Hello 加密且处于锁定状态时，右键级联菜单自动隐藏所有便条明文内容，无论从级联菜单还是直接右键桌面便条执行查看、隐藏、置于桌面、置顶或销毁，均强制先完成身份解锁后方可操作。"
+    ],
+    itemsEn: [
+      "Modern Direct2D Sticky-Note Editor: Replaced the legacy gray Win32 note editor with a frameless rounded Direct2D sticky-note card featuring 8 real circular pastel color swatches with instant live color switching, a draggable tinted header with timestamp, rounded title & multiline body editors, Ctrl+Enter quick save, and live DPI scaling.",
+      "Clipboard-Style Notes Submenu: Added a unified Notes (N) cascading submenu to desktop, box, and system tray right-click menus displaying desktop/hidden status badges, hover text preview cards, and one-click View/Edit, Hide from Desktop, Place on Desktop, and Delete actions.",
+      "Strict Encryption Unlock Guard: When notes are encrypted and locked, plaintext is hidden in menus and every action (view/edit, hide, place on desktop, pin, delete) requires unlocking via password or Windows Hello first."
+    ]
+  },
+  {
+    version: "v2.4.11",
+    date: "2026-12-18",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.11.exe",
+    titleZh: "一键熄屏新增屏蔽其他按键与组合键选项 · 常规设置拆分「全局字体（支持自选系统字体）」与「界面缩放」",
+    titleEn: "Screen-Off Key Blocker Option · Separate Global Font Picker & UI Scale in General Settings",
+    itemsZh: [
+      "一键熄屏按键拦截保护：在「设置 → 一键直达 → 一键熄屏」新增「熄屏期间屏蔽除熄屏快捷键以外的其他按键与组合键」选项。开启后熄屏期间会通过低级键盘钩子拦截 Esc、Alt+Tab、Alt+F4、Win、Win+D、Ctrl+Shift+Esc 等所有按键与组合键，仅再次按下相同熄屏快捷键才会恢复亮屏（注：Ctrl+Alt+Del 为 Windows 内核级安全注意序列，系统架构上不可被任何普通用户态程序拦截）。",
+      "全局字体与界面缩放正式拆分：在「设置 → 常规」将原来的「全局字体与界面缩放」拆分为独立的「全局字体」与「界面缩放」两项配置；新增支持搜索筛选与中英文实时渲染预览的 Direct2D 系统字体选择器，可自由切换本机已安装的任意字体并独立调节全局字号（80%–160%），同时保留独立的界面缩放滑块（80%–200%）。"
+    ],
+    itemsEn: [
+      "Screen-Off Key Blocker: Added an optional key-blocking toggle under Settings → Quick Actions → One-Click Screen Off that blocks all keys & combos (Esc, Alt+Tab, Alt+F4, Win, Win+D, Ctrl+Shift+Esc, etc.) until the exact screen-off hotkey is pressed again (Windows kernel enforces Ctrl+Alt+Del at OS level).",
+      "Separate Global Font & UI Scale: Split Settings → General into an independent Global Font section (with a searchable Direct2D system font picker, live preview, and independent 80%–160% font size slider) and a dedicated UI Scale slider (80%–200%)."
+    ]
+  },
+  {
+    version: "v2.4.10",
+    date: "2026-12-18",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.10.exe",
+    titleZh: "「添加待办」及全应用输入弹窗焕新升级为 Direct2D 现代圆角主题样式",
+    titleEn: "Modern Direct2D Theme-Matched UI for Add Todo & Input Dialogs",
+    itemsZh: [
+      "彻底告别传统系统灰白弹窗：将「添加待办」以及重命名窗口/页签、新建分类、便条密码等所有输入弹窗统一升级为 Direct2D 无边框圆角卡片，自动同步当前主题色板与高清 DPI 缩放。",
+      "细节体验优化：加入顶部强调色标识条、圆角输入槽与占位提示、主色「确定」与悬停态按钮、标题栏拖拽移动以及 Enter 确认 / Esc 取消快捷操作。"
+    ],
+    itemsEn: [
+      "Modernized Input Dialogs: Upgraded Add Todo, Rename, New Category, and Password prompts from legacy Win32 dialogs to frameless Direct2D rounded cards that follow your active theme palette and DPI scaling.",
+      "Polished Interactions: Added accent header bar, rounded input box with cue placeholder, themed hover/primary buttons, draggable header, and Enter/Esc shortcuts."
+    ]
+  },
+  {
+    version: "v2.4.9",
+    date: "2026-12-18",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.9.exe",
+    titleZh: "点击日历红色「待办」徽章正下方打开待办 · 待办向上磁吸日历下方正中",
+    titleEn: "Calendar \"Todo\" Badge Shortcut & Magnetic Dock Below Calendar",
+    itemsZh: [
+      "日历待办徽章直达：点击日历面板上的红色「X 待办」字样，现可直接打开并自动展开待办窗口，位置精确对齐到当前日历窗口正下方居中（完整适配月历、周历、当日三种视图高度与屏幕/副屏边界防溢出）。",
+      "向上磁吸日历下方正中：拖动待办窗口向上靠近日历底边时，会自动磁吸停靠在日历窗口正下方居中位置；吸附后切换月历 / 周历 / 当日视图或拖动日历时，待办窗口会自动联动跟随，向远处拖出即可自由脱离。"
+    ],
+    itemsEn: [
+      "Calendar Todo Badge Shortcut: Clicking the red \"X Todo\" pill on the Calendar now opens and unfolds the Todo panel horizontally centered directly underneath the Calendar across Month, Week, and Day views.",
+      "Magnetic Dock Below Calendar: Dragging the Todo panel upward near the bottom of the Calendar magnetically snaps it centered underneath; once docked, it stays aligned automatically when switching Month/Week/Day views or moving the Calendar."
+    ]
+  },
+  {
+    version: "v2.4.8",
+    date: "2026-12-17",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.8.exe",
+    titleZh: "彻底修复系统 DPI 动态变化后桌面缩放失效与搜索窗画面错位",
+    titleEn: "Fix Live Windows DPI Scaling Loss & Quick Search Canvas Offset",
+    itemsZh: [
+      "实时 DPI 探测取代启动期冻结值：将底层 DPI 获取与屏幕几何签名由 GetDpiForSystem（进程启动后冻结不变）升级为 GetDpiForMonitor 实时主屏/分屏 DPI 探测，彻底解决休眠唤醒、全屏游戏或调整 Windows 缩放（如 100%↔150%）后桌面格子与小组件不再跟随放大的问题。",
+      "修复搜索窗右下角大面积留白与输入框溢出：为 Direct2D HwndSurface 加入每帧绘制前自动校验客户区像素尺寸与实时 DPI 同步，并在搜索窗、桌面覆盖层、设置窗与清理大师全面接入 WM_DPICHANGED 处理；隐藏态搜索窗在 DPI 变化后再次呼出时自动按比例调整窗口尺寸、原生输入框字体与位置。"
+    ],
+    itemsEn: [
+      "Live Per-Monitor DPI Detection: Upgraded system DPI lookup and ScreenGuard signature from frozen GetDpiForSystem to real-time GetDpiForMonitor, fixing desktop boxes and widgets ignoring Windows DPI changes (e.g. 100%↔150%) after display wake or fullscreen games.",
+      "Fixed Quick Search Canvas Offset & Input Overflow: Direct2D HwndSurface now auto-syncs client pixel size and live DPI before every frame, and WM_DPICHANGED is handled across Overlay, Search, Settings, and Cleaner — rescaling Search window bounds and native EDIT font automatically on next show."
+    ]
+  },
+  {
+    version: "v2.4.7",
+    date: "2026-12-17",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.7.exe",
+    titleZh: "带版本号程序自动更新后自动改回 DesktopAssistant.exe · 版本归档与 R2 滚动保留",
+    titleEn: "Auto-Normalize Versioned Exe Name on Update · Per-Version R2 Archive & Download Links",
+    itemsZh: [
+      "带版本号程序自更新自动改名：从历史更新日志下载并直接运行带版本号的 exe（如 DesktopAssistant2.4.7.exe）后，后续触发在线自动更新时，纯 Rust 更新引擎会自动将新版本写入同目录的 DesktopAssistant.exe 并清理旧版带版本号文件，避免文件名长期停留在旧版本号。",
+      "版本归档与下载链接：发布流水线自 v2.4.6 起同步归档 DesktopAssistant<版本号>.exe 至 Cloudflare R2（最多滚动保留 20 个版本 exe），并在完整更新日志页（changelog.html）附上对应版本的直接下载链接。"
+    ],
+    itemsEn: [
+      "Canonical Filename Normalization on Auto-Update: Running a versioned executable (e.g. DesktopAssistant2.4.7.exe) and later auto-updating now replaces it with DesktopAssistant.exe in the same folder and cleans up the old versioned file.",
+      "Per-Version R2 Archive & Download Links: Starting with v2.4.6, releases archive DesktopAssistant<version>.exe to Cloudflare R2 (rolling cap of 20 exe files) with direct download links on changelog.html."
+    ]
+  },
+  {
+    version: "v2.4.6",
+    date: "2026-12-17",
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.6.exe",
+    titleZh: "修复「系统」标签默认排第一位与首启激活 · 官网更新日志拆分归档页",
+    titleEn: "\"System\" Tab Default First Position & Active · Dedicated Website Changelog Archive",
+    itemsZh: [
+      "「系统」标签默认排在第一位并默认激活：修复旧版本升级至 v2.4.5 时「系统」标签被追加至页签列表末尾的问题（一次性配置迁移至 v30 自动将其归位至第 1 位，后续仍保留用户自定义上下排序），全新安装与重置布局默认直接激活「系统」标签。",
+      "官网更新日志分页归档：官网首页现仅展示最近 10 条版本更新记录以保持页面清爽，更早的历史版本及完整更新日志独立归档至专属页面（changelog.html），支持关键词搜索与快捷筛选。"
+    ],
+    itemsEn: [
+      "\"System\" Tab Default First & Active: Fixed an upgrade migration bug where existing users upgrading to v2.4.5 had \"System\" appended to the end of the tab list (one-time v30 migration moves it to position #1 while respecting any subsequent manual reordering), and set \"System\" as the default active tab on fresh installs.",
+      "Website Changelog Archive: The homepage now displays only the latest 10 releases to stay concise, while all releases and earlier history live on a dedicated changelog page (changelog.html) with search and archive filtering."
+    ]
+  },
+  {
+    version: "v2.4.5",
+    date: "2026-12-17",
+    titleZh: "桌面格子新增「系统」快捷分类页签（含上帝模式等 8 项）· 全分类页签自由显示/隐藏",
+    titleEn: "Built-In \"System\" Tab (This PC, God Mode & More) · Per-Tab Show/Hide Toggles",
+    itemsZh: [
+      "新增「系统」默认分类页签：内置 8 项高频系统入口——此电脑、网上邻居、回收站、我的文档、我的图片、我的下载、控制面板、上帝模式；采用原生 Win32 KnownFolder / PIDL API 提取高清图标并直开，完美兼容迁移到非 C 盘或 OneDrive 的用户文件夹。",
+      "全分类页签显示开关：「设置 → 分类」现已为「系统」及所有其他内置/自定义分类页签新增「在桌面格子中显示此标签」复选框（默认全部显示），左侧页签列表实时标注 ☑ / ☐ 状态，可随时隐藏不常用页签或重新勾选恢复。"
+    ],
+    itemsEn: [
+      "Built-In \"System\" Category Tab: Curates 8 Windows shortcuts — This PC, Network, Recycle Bin, Documents, Pictures, Downloads, Control Panel, and God Mode — powered by native Win32 KnownFolder/PIDL APIs with crisp 48x48 icons.",
+      "Per-Tab Visibility Controls: Settings → Categories now includes a \"Show this tab in desktop box\" toggle for \"System\" and every other built-in or custom tab (all enabled by default), with live ☑ / ☐ indicators in the tab list."
+    ]
+  },
+  {
+    version: "v2.4.4",
+    date: "2026-12-16",
+    titleZh: "搜索索引默认提升至 500 万且可自由调节 · 首次运行一次性设置引导 · 安全引擎绿灯优化",
+    titleEn: "5M Configurable Search Index · First-Run Settings Guide · Security Engine Compatibility",
+    itemsZh: [
+      "500 万可调索引上限：极速搜索默认最大索引条数提升至 500 万条，并在「设置 → 搜索」新增自由选择（150 万 / 300 万 / 500 万 / 800 万 / 1000 万或自定义 20–1000 万条），满足超大容量多盘用户需求。",
+      "首次运行一次性引导：全新安装首次启动时自动弹出友好提示，提醒用户使用前先详细查看设置选项，点击「确定」后自动跳转至设置窗口，全生命周期仅弹出一次、绝不打扰老用户升级。",
+      "安全引擎兼容性优化：系统噪音路径改由系统环境变量动态解析，消除硬编码路径字面量并优化二进制特征，保持主流安全引擎高通过率。"
+    ],
+    itemsEn: [
+      "5M Configurable Index Limit: Raised default Quick Search capacity to 5,000,000 items and added a selector in Settings → Search (1.5M / 3M / 5M / 8M / 10M or custom 200k–10M).",
+      "One-Time First-Run Guide: Brand-new installations show a single welcome prompt advising users to review Settings and automatically open Settings on OK (never re-shown or triggered for existing users).",
+      "AV Heuristic Cleanup: Replaced hardcoded OS paths with dynamic environment variable detection for cleaner binary heuristics."
+    ]
+  },
+  {
+    version: "v2.4.3",
+    date: "2026-12-16",
+    titleZh: "修复极速搜索扫描范围漏扫（Program Files / AppData / 路径边界 / 300万索引上限）",
+    titleEn: "Quick Search Scope Fix (Program Files / AppData / Path Boundaries / 3M Index Cap)",
+    itemsZh: [
+      "修复 Program Files 等目录搜不到文件的 Bug：移除了底层对 Program Files、Program Files (x86)、ProgramData、AppData、Windows 及 packages / temp / cache / obj 等通用目录名的硬编码排除，现可秒搜 C:\\Program Files 等软件安装目录中的全部程序与文件（WinSxS、DriverStore、%TEMP% 等由设置页排除目录透明管理）。",
+      "修复路径边界误伤与隐藏配置目录漏扫：排除规则改为严格路径段匹配（排除 C:\\temp 不再误伤 C:\\template），并不再一刀切跳过 .ssh / .vscode / .config 等以点开头的目录（仍保留排除 .git / .hg / .svn / node_modules）。",
+      "索引容量翻倍与盘符优先级优化：索引上限从 150 万提升至 300 万条，改为优先扫描系统 C 盘与 SSD、最后扫描大容量机械盘（防止多 TB 机械盘占满上限导致 C 盘漏扫）；同步升级缓存版本（SHU6）自动重建完整索引，同时在「搜内容」中自动过滤系统程序目录噪音文件。",
+      "搜索界面细节修复：统一搜索框外框与原生输入框宽度计算，彻底修复输入框右端突出遮挡「汉字简拼音」按钮的问题；并在搜索框空态加入灰色占位提醒，引导排查排除目录设置。"
+    ],
+    itemsEn: [
+      "Fixed Missing Files in Program Files & AppData: Removed hardcoded exclusions for Program Files, Program Files (x86), ProgramData, AppData, Windows, and generic names (packages / temp / cache / obj) so installed tools and files are fully searchable (WinSxS, DriverStore, %TEMP% remain configurable in Settings).",
+      "Fixed Exclude Path Boundaries & Dot-Folders: Enforced exact directory boundary matching (excluding C:\\temp no longer skips C:\\template) and allowed .ssh / .vscode / .config while keeping .git / .hg / .svn / node_modules excluded.",
+      "3M Index Cap & Drive Priority: Raised index capacity from 1.5M to 3M entries, prioritized C: and SSDs ahead of spinning HDDs, bumped cache format (SHU6) for automatic clean rebuild, and kept system-program noise out of full-text content candidates.",
+      "Search Box UI Polish: Unified input frame and native EDIT geometry so it never protrudes over the Pinyin button, and added a gray placeholder hint reminding users to check Exclude Dirs in Settings."
+    ]
+  },
+  {
+    version: "v2.4.2",
+    date: "2026-12-15",
+    titleZh: "分辨率切换零移位（4K↔2K 游戏无损归位）· 边角智能锚点 · 防重叠重排 · 面板锁定",
+    titleEn: "Resolution-Safe Layout (4K↔2K Game Recovery) · Smart Edge Anchors · Collision-Free Reflow · Widget Lock",
+    itemsZh: [
+      "分辨率切换彻底不移位：移除重绘期覆写配置文件的破坏性裁剪逻辑，新增「按分辨率独立布局档案」与「渲染期非破坏性边界保护」；在 4K 桌面进入 2K 全屏游戏后退出，所有格子、日历、待办、便条与资源监控 100% 精准归位不再叠在一起。",
+      "边角智能锚点与副屏保护：日历、待办、监控拖动到主屏四角附近自动锚定对应边缘距离（跨分辨率稳贴边角不向中间漂移）；拖到副显示器则自动采用自由坐标，不再被拉回主屏。",
+      "智能防重叠四角重排：首次启动及托盘/桌面右键「按当前屏幕智能重排窗口」统一按「左上桌面格子、右上日历→待办→便条、右下监控（任务栏上方）」排布；小分辨率纵向不足时自动收紧间距、便条错列分流并温和缩放兜底，彻底告别重叠。",
+      "补齐位置锁定开关：日历、待办与资源监控面板右键菜单新增「锁定位置」，锁定时防止误拖但仍保留翻月、刷新天气、勾选待办、切网卡等日常交互。"
+    ],
+    itemsEn: [
+      "Zero Drift Across Resolution Switches: Replaced destructive config clamping with non-destructive render bounds and per-resolution layout profiles — returning to 4K after a 2K fullscreen game restores every box, calendar, todo, note, and monitor panel verbatim.",
+      "Smart Edge Anchoring & Secondary Monitor Safety: Panels placed near primary corners anchor to their exact edge margins (never drifting inward across resolutions), while secondary-monitor placements remain free and never snap back to the primary display.",
+      "Collision-Free Four-Corner Reflow: First-run and tray/desktop Smart Reflow arrange Top-Left Boxes, Top-Right Calendar → Todos → Notes, and Bottom-Right Monitor (above taskbar), automatically compacting gaps, spilling overflowing notes to a side column, and gently scaling on compact screens.",
+      "Lock Position Toggle: Added right-click Lock Position to Calendar, Todos, and Resource Monitor panels to prevent accidental drags while preserving normal clicks."
+    ]
+  },
+  {
+    version: "v2.4.1",
+    date: "2026-12-15",
+    titleZh: "新增全局网络代理设定（默认系统代理）与定时关机",
+    titleEn: "Global Network Proxy (System Default / Custom) & Scheduled Shutdown",
+    itemsZh: [
+      "网络代理设定：在「设置 → 常规 → 软件更新」正上方新增全局网络代理配置，默认自动跟随 Windows 系统代理（系统未开代理时自动直连），也支持自定义填写 HTTP / HTTPS / SOCKS5 代理地址与一键连通性测速；配置后对软件更新、免费翻译、县区天气、必应壁纸与 WebDAV 全部联网模块统一生效。",
+      "新增定时关机：在「设置 → 常规 → 软件更新」下方新增定时电源任务，支持关机 / 重启电脑 / 睡眠 / 休眠四种动作，提供「倒计时（N 分钟后）」与「指定时刻（HH:MM，支持每日重复）」两种模式。",
+      "防误操作提醒与托盘联动：默认在执行前 60 秒弹出置顶倒计时提醒窗口（支持取消定时或延后 15 分钟）；定时任务运行期间系统托盘菜单顶部实时显示剩余时间并支持一键取消。"
+    ],
+    itemsEn: [
+      "Global Network Proxy: Added proxy configuration right above Software Updates in Settings → General. Defaults to Windows System Proxy (auto-direct when no system proxy is active), and supports custom HTTP / HTTPS / SOCKS5 URLs with a 1-click connection test — applied globally across updates, translation, weather, wallpapers, and WebDAV.",
+      "Scheduled Shutdown: Added scheduled power actions right below Software Updates supporting Shut Down, Restart, Sleep, and Hibernate in Countdown (after N minutes) or At Specific Time (HH:MM with optional daily repeat) modes.",
+      "Safety Warning & Tray Integration: Displays a 60-second topmost warning dialog before execution (Cancel or Snooze 15m) and shows live remaining time with quick-cancel at the top of the system tray menu."
+    ]
+  },
+  {
+    version: "v2.4.0",
+    date: "2026-12-15",
+    titleZh: "多显示器与虚拟桌面兼容 · 整理漏项修复 · 全国县区天气 · 免费文本与截图翻译",
+    titleEn: "Multi-Monitor & Virtual Desktop · Organize Fix · County Weather · Free Text & Screenshot Translate",
+    itemsZh: [
+      "多显示器与虚拟桌面：桌面格子、置顶收纳盒、日历、待办、加密便条与资源监控面板均支持自由拖拽到任意副显示器（兼容左右/上下及负坐标布局），并修复 Windows 虚拟桌面切换时格子偶发隐藏的问题。",
+      "桌面整理漏项修复：改为读取 Windows 注册表真实 User Shell Folders 路径，彻底支持已迁移至 D 盘等非 C 盘目录或 OneDrive 接管的桌面；增加全分类兜底规则并在「立即整理」时同步重刷原生图标隐藏状态。",
+      "天气升级至全国县区级：接入 Open-Meteo 地理编码与 7 天预报，支持搜索全国任意县、区、县级市及全球城镇天气，完整兼容旧版 287 城离线编码。",
+      "新增免费文本翻译与截图翻译：完全免费、无需 API Key，内置 Google / MyMemory 双通道自动兜底；支持全局热键（默认 Alt+T）、托盘入口及区域截图工具栏「🌐 翻译」（Ctrl+T）自动离线 OCR 识字并弹出译文；设置页新增独立「翻译」选项（智能中英互译 / 中→英 / 英→中）。"
+    ],
+    itemsEn: [
+      "Multi-Monitor & Virtual Desktop: Drag organizer boxes, pin boxes, calendar, todos, notes, and hardware monitor freely onto any secondary monitor (including negative coordinates), with automatic visibility recovery across Windows Virtual Desktop switches.",
+      "Desktop Organize Completeness Fix: Reads actual Windows User Shell Folders registry paths (supporting moved D:\\Desktop and OneDrive Desktop folders), adds a catch-all fallback so no item is dropped, and re-applies native icon hiding on Organize Now.",
+      "County/District-Level Weather: Integrated Open-Meteo geocoding and 7-day forecast so users can search any Chinese county/district or global town while keeping full compatibility with legacy 287-city codes.",
+      "Free Text & Screenshot Translation: Zero API key needed with Google + MyMemory automatic fallback; supports global hotkey (default Alt+T), tray menu, and 🌐 Trans (Ctrl+T) on region screenshot toolbar using offline Windows OCR. Dedicated Settings tab for Smart Auto (ZH↔EN), ZH→EN, and EN→ZH."
+    ]
+  },
+  {
+    version: "v2.3.11",
+    date: "2026-12-15",
+    titleZh: "NTFS USN/MFT 极速扫描与大容量机械硬盘静默保护",
+    titleEn: "NTFS USN/MFT Fast Indexing & Large HDD Quiet Protection",
+    itemsZh: [
+      "快速搜索接入 NTFS FSCTL_ENUM_USN_DATA 主文件表顺序直读，对标 Everything，4TB 大容量机械硬盘几秒内完成建索引，彻底告别传统递归遍历导致的硬盘狂转。",
+      "新增 StorageDeviceSeekPenaltyProperty 机械硬盘自动识别，为 HDD 自动开启 Windows 低 I/O 后台礼让优先级、跳过机械盘后台内容预热，并将自动重建周期延长至 7 天。"
+    ],
+    itemsEn: [
+      "Integrated sequential NTFS USN/MFT enumeration (FSCTL_ENUM_USN_DATA) for Everything-class indexing in seconds without thrashing large 4TB spinning hard drives.",
+      "Added automatic HDD seek-penalty detection with Windows background I/O throttling, skipped background content pre-warming on HDDs, and extended auto-rebuild interval to 7 days."
+    ]
+  },
+  {
+    version: "v2.3.10",
+    date: "2026-12-14",
+    titleZh: "纯 Rust 原生热更新引擎与 Microsoft Defender 绿灯通过",
+    titleEn: "Pure-Rust Native Updater & Microsoft Defender Clean Pass",
+    itemsZh: [
+      "彻底移除外部 PowerShell 更新脚本，改用纯 Rust 内置 --apply-update 原生热替换引擎。",
+      "编译脚本自动同步 PE 版本资源并优化体积参数，彻底消除 Microsoft Defender (Wacatac.B!ml) 误报，VirusTotal 68/69 安全引擎绿灯通过。"
+    ],
+    itemsEn: [
+      "Replaced external PowerShell update helper with a built-in pure-Rust --apply-update native replacer.",
+      "Synced Windows PE version metadata in build.rs and tuned release profile to eliminate Microsoft Defender (Wacatac.B!ml) false positive (68/69 clean on VirusTotal)."
+    ]
+  },
+  {
+    version: "v2.3.9",
+    date: "2026-12-14",
+    titleZh: "加密便条锁定态拖动体验优化",
+    titleEn: "Locked Encrypted Note Dragging Polish",
+    itemsZh: [
+      "加密便条处于锁定状态时，点击顶部标题栏区域可直接拖动调整屏幕位置，点击正文区域则触发 Windows Hello 或密码解锁，兼顾隐私防窥与桌面排版。"
+    ],
+    itemsEn: [
+      "Locked encrypted notes can now be dragged directly by their header strip while clicking the body triggers Windows Hello / password unlock."
+    ]
+  },
+  {
+    version: "v2.3.8",
+    date: "2026-12-14",
+    titleZh: "在线自动更新文件占用与热替换修复",
+    titleEn: "Self-Update File Lock & Hot-Swap Reliability Fix",
+    itemsZh: [
+      "修复后台硬件传感器子进程 (--sensor-host) 占用主程序导致更新覆盖失败 (Copy ok=False) 的问题，加入自动释放句柄、.exe.old 原子改名热替换兜底与更新后自动启动新版本。"
+    ],
+    itemsEn: [
+      "Fixed self-update Copy ok=False failures caused by background --sensor-host file locks using clean handle teardown, atomic .exe.old rename fallback, and reliable post-update relaunch."
+    ]
+  },
+  {
+    version: "v2.3.7",
+    date: "2026-12-14",
+    titleZh: "全模块目录选择弹窗假死修复",
+    titleEn: "Folder Picker Freeze Fix Across Settings",
+    itemsZh: [
+      "修复设置页修改截图保存目录、壁纸保存目录等系统目录选择器时偶发假死（未响应）的问题：主线程启动即初始化 COM STA，弹窗前自动临时解除窗口置顶并在独立 STA 线程兜底。"
+    ],
+    itemsEn: [
+      "Resolved intermittent UI freezes when opening Windows folder pickers (screenshot/wallpaper directories) by initializing COM STA on startup, temporarily dropping topmost flags, and adding an STA worker fallback."
+    ]
+  },
+  {
+    version: "v2.3.6",
+    date: "2026-12-13",
+    titleZh: "游戏全屏截图无切屏、真实快门音效与单文件瘦身至 8.4 MB",
+    titleEn: "Fullscreen Game Capture, Shutter Audio & ~8.4 MB Binary Slimming",
+    itemsZh: [
+      "游戏全屏运行（含 DX12 独占全屏）时自动静默屏蔽除全屏截图外的全局热键；全屏截图引入 DXGI 桌面复制与内嵌真实相机快门音效（shutter.wav），零弹窗、不打断不切屏。",
+      "修复老板键伪装文档窗口无法显示键盘输入文字的问题；优化默认截图快捷键（区域 Alt+Z、全屏 Ctrl+Alt+X、窗口 Ctrl+Alt+Z）。",
+      "通过 LTO 与尺寸优化将单文件 exe 体积由 12.1 MB 瘦身至约 8.4 MB；设置页与官网新增防爬图片 @ 问题反馈邮箱。"
+    ],
+    itemsEn: [
+      "Suppresses non-screenshot global hotkeys during fullscreen games; added DXGI Desktop Duplication and an embedded real camera shutter sound (shutter.wav) so fullscreen captures never alt-tab DX12 games.",
+      "Fixed Boss Key fake-document text visibility and updated default screenshot hotkeys (Region Alt+Z, Fullscreen Ctrl+Alt+X, Window Ctrl+Alt+Z).",
+      "Slimmed single-file binary from 12.1 MB down to ~8.4 MB and added anti-bot feedback contact in Settings & website."
+    ]
+  },
+  {
+    version: "v2.3.5",
+    date: "2026-12-11",
+    titleZh: "新增一键纯黑熄屏、Word / WPS 老板键与开机稳定修复",
+    titleEn: "One-Click Screen Off, Word/WPS Boss Key & Boot Stability Fixes",
+    itemsZh: [
+      "设置页新增「一键直达」模块：支持自定义热键一键纯黑熄屏（默认 Ctrl+Alt+F12，移动鼠标不亮屏）与高仿 Microsoft Word / WPS 新建文档老板键（默认 Ctrl+Alt+F11，支持真实打字输入与再按隐藏）。",
+      "修复系统刚开机时资源监控计时器下溢崩溃（Instant subtraction overflow）以及设置页预览老板键窗口偶发卡死问题。"
+    ],
+    itemsEn: [
+      "Added Quick Actions tab in Settings: One-Click Screen Off (default Ctrl+Alt+F12, mouse movement won't wake display) and realistic editable Microsoft Word / WPS Boss Key disguise (default Ctrl+Alt+F11).",
+      "Fixed early-boot resource monitor Instant underflow panic and Boss Key settings preview modal deadlock."
+    ]
+  },
+  {
+    version: "v2.3.4",
+    date: "2026-12-09",
+    titleZh: "内置自动检查更新与一键升级",
+    titleEn: "Built-In Auto Update Checker & 1-Click Upgrade",
+    itemsZh: [
+      "新增内置版本更新检查（默认每 7 天自动检查一次，可自由调整周期或暂不更新），支持在软件内直接下载新版本并自动覆盖重启；设置页「数据与关于」新增官网直达入口。"
+    ],
+    itemsEn: [
+      "Added built-in automatic update checks (default every 7 days, configurable or skippable) with 1-click download and self-upgrade, plus clickable official website link in Settings."
+    ]
+  },
+  {
+    version: "v2.3.3",
+    date: "2026-12-08",
+    titleZh: "纯血 Rust + Win32 + Direct2D 单文件全能桌面助手定型",
+    titleEn: "Pure-Rust + Win32 + Direct2D All-in-One Desktop Suite Milestone",
+    itemsZh: [
+      "完整原生 Rust 架构发布：桌面图标自动分类格子与置顶收纳盒、电脑清理大师（35+ 清理规则、空间分析、10 款聊天软件无损搬家、Excel/PDF 中英文报表）、毫秒级全文内容搜索、多剪贴板顺序连贴。",
+      "内置三合一截图与 Windows 离线 OCR、PawnIO 内核级硬件监控、AES-256-GCM 加密便条 + Windows Hello 解锁、万年农历天气、必应每日壁纸、SNTP 对时、WebDAV 云同步与全链路中英文双语界面。"
+    ],
+    itemsEn: [
+      "Pure-Rust milestone featuring auto-sorted desktop boxes & Pin Boxes, PC Cleaner Master (35+ cleanup rules, disk space analyzer, lossless migration for 10 chat apps, bilingual Excel/PDF reports), full-text content search, and sequential multi-clipboard.",
+      "Includes 3-mode annotated screenshot + offline Windows OCR, PawnIO hardware monitor, AES-256-GCM notes with Windows Hello, perpetual lunar calendar & weather, Bing daily wallpapers, SNTP sync, WebDAV backup, and full bilingual UI."
+    ]
+  }
+];
+
+window.renderChangelogCards = function renderChangelogCards(host, entries, lang) {
+  if (!host) return;
+  const isEn = lang === "en";
+  if (!entries || entries.length === 0) {
+    host.innerHTML = `<div class="changelog-empty">${isEn ? "No matching release records found." : "没有找到匹配的版本更新记录。"}</div>`;
+    return;
+  }
+  host.innerHTML = entries.map((entry) => {
+    const title = isEn ? entry.titleEn : entry.titleZh;
+    const items = isEn ? entry.itemsEn : entry.itemsZh;
+    const latestBadge = entry.latest
+      ? `<span class="changelog-badge">${isEn ? "Latest" : "最新版本"}</span>`
+      : "";
+    const dlHtml = entry.downloadUrl
+      ? `<a class="changelog-dl-btn" href="${entry.downloadUrl}" download>${isEn ? `⬇ Download ${entry.version}` : `⬇ 下载 ${entry.version}`}</a>`
+      : `<span class="changelog-no-dl">${isEn ? "No archive" : "历史包未归档"}</span>`;
+    return `
+      <article class="changelog-card${entry.latest ? " is-latest" : ""}" id="${entry.version}">
+        <div class="changelog-head">
+          <div class="changelog-ver-group">
+            <span class="changelog-ver">${entry.version}</span>
+            ${latestBadge}
+            <span class="changelog-title">${title}</span>
+          </div>
+          <div class="changelog-head-right">
+            ${dlHtml}
+            <span class="changelog-date">${entry.date}</span>
+          </div>
+        </div>
+        <ul class="changelog-items">
+          ${items.map((it) => `<li>${it}</li>`).join("")}
+        </ul>
+      </article>
+    `;
+  }).join("");
+};

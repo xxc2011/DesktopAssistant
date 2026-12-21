@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title id="docTitle">桌面助手 · Desktop Assistant — 完整图文使用说明书</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .guide-wrap { padding: 40px 0 72px; }
+    .guide-hero {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 32px;
+      margin-bottom: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+    }
+    .guide-hero h1 { font-size: clamp(26px, 3.2vw, 36px); margin-bottom: 8px; }
+    .guide-hero p { color: var(--muted); max-width: 720px; }
+    .guide-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .toc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+    .toc-card {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .toc-card:hover { border-color: var(--primary); transform: translateY(-2px); }
+    .guide-section {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 28px;
+      margin-bottom: 28px;
+      break-inside: avoid;
+    }
+    .guide-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .guide-section h2 { font-size: 22px; margin-bottom: 12px; color: #f8fafc; }
+    .guide-section h3 { font-size: 16px; margin: 14px 0 6px; color: #93c5fd; }
+    .guide-section p, .guide-section li { color: #cbd5e1; font-size: 14.5px; }
+    .guide-section ul { padding-left: 20px; display: flex; flex-direction: column; gap: 7px; }
+    .guide-svg-box {
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--card-border);
+      background: #0f172a;
+    }
+    .guide-svg-box svg { width: 100%; height: auto; display: block; }
+    .guide-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 13.5px;
+    }
+    .guide-table th, .guide-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--card-border);
+      text-align: left;
+    }
+    .guide-table th { color: #93c5fd; background: rgba(15, 23, 42, 0.7); }
+    .kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      font-family: Consolas, monospace;
+      font-size: 12.5px;
+      color: #f8fafc;
+    }
+    .lang-en { display: none; }
+    body.is-en .lang-zh { display: none; }
+    body.is-en .lang-en { display: block; }
+    body.is-en span.lang-en, body.is-en a.lang-en { display: inline; }
+    body.is-en span.lang-zh, body.is-en a.lang-zh { display: none; }
+
+    @media (max-width: 860px) {
+      .guide-grid { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body { background: #ffffff !important; color: #0f172a !important; }
+      .navbar, .bg-glow, .guide-actions { display: none !important; }
+      .guide-hero, .guide-section, .toc-card {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        border: 1px solid #cbd5e1 !important;
+        box-shadow: none !important;
+      }
+      .guide-section h2 { color: #0f172a !important; }
+      .guide-section h3 { color: #1d4ed8 !important; }
+      .guide-section p, .guide-section li, .guide-hero p { color: #334155 !important; }
+      .guide-table th { background: #f1f5f9 !important; color: #0f172a !important; }
+      .guide-table td { color: #1e293b !important; }
+      .kbd { background: #f1f5f9 !important; color: #0f172a !important; border-color: #94a3b8 !important; }
+      .footer { color: #475569 !important; }
+      .copyright-main { color: #0f172a !important; }
+      .copyright-contact { color: #1d4ed8 !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-badge">DA</span>
+        <span class="brand-text">
+          <strong><span class="lang-zh">桌面助手 · 使用说明书</span><span class="lang-en">Desktop Assistant · User Guide</span></strong>
+        </span>
+      </a>
+      <div class="nav-actions">
+        <a href="index.html" class="btn btn-outline"><span class="lang-zh">← 返回首页</span><span class="lang-en">← Home</span></a>
+        <button id="guideLangBtn" class="btn btn-ghost" type="button">中 / EN</button>
+        <button onclick="window.print()" class="btn btn-primary" type="button"><span class="lang-zh">🖨️ 导出 / 打印 PDF</span><span class="lang-en">🖨️ Save / Print PDF</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container guide-wrap">
+    <!-- Hero -->
+    <section class="guide-hero">
+      <div>
+        <h1>
+          <span class="lang-zh">桌面助手 · 完整图文使用说明书</span>
+          <span class="lang-en">Desktop Assistant · Complete Illustrated User Guide</span>
+        </h1>
+        <p>
+          <span class="lang-zh">支持 Windows 10 / 11 (64位) · 单文件约 8M 绿色免安装 · 所有索引、截图 OCR 与清理均在本地完成，零后台遥测。</span>
+          <span class="lang-en">For Windows 10 / 11 (64-bit) · ~8.4 MB Single Portable Exe · 100% local indexing, OCR &amp; cleanup with zero telemetry.</span>
+        </p>
+      </div>
+      <div class="guide-actions">
+        <button onclick="window.print()" class="btn btn-primary" type="button">
+          <span class="lang-zh">🖨️ 保存为 PDF 手册</span>
+          <span class="lang-en">🖨️ Save as PDF</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- TOC -->
+    <nav class="toc-grid">
+      <a class="toc-card" href="#g1"><span class="lang-zh">01 · 桌面自动整理与置顶收纳盒</span><span class="lang-en">01 · Desktop Organizer &amp; Pin Boxes</span></a>
+      <a class="toc-card" href="#g2"><span class="lang-zh">02 · 极速搜索与全文内容检索</span><span class="lang-en">02 · Instant &amp; Full-Text Search</span></a>
+      <a class="toc-card" href="#g3"><span class="lang-zh">03 · 电脑清理大师与聊天软件迁移</span><span class="lang-en">03 · PC Cleaner &amp; Chat Migration</span></a>
+      <a class="toc-card" href="#g4"><span class="lang-zh">04 · 多剪贴板与顺序连贴</span><span class="lang-en">04 · Multi-Clipboard &amp; Sequential Paste</span></a>
+      <a class="toc-card" href="#g5"><span class="lang-zh">05 · 多功能截图与本地 OCR 识字</span><span class="lang-en">05 · Smart Screenshot &amp; Offline OCR</span></a>
+      <a class="toc-card" href="#g6"><span class="lang-zh">06 · 硬件监控、便条、日历与诊断</span><span class="lang-en">06 · Monitor, Notes, Calendar &amp; Diag</span></a>
+    </nav>
+
+    <!-- Section 1: Desktop Organizer -->
+    <section id="g1" class="guide-section">
+      <div class="guide-grid">
+        <div>
+          <h2><span class="lang-zh">01 · 桌面自动整理与置顶收纳盒</span><span class="lang-en">01 · Desktop Organizer &amp; Pin Boxes</span></h2>
+          <div class="lang-zh">
+            <p>双击运行 <code>DesktopAssistant.exe</code> 后，杂乱的桌面图标会被自动收纳到透明玻璃质感的桌面格子里。</p>
+            <h3>核心用法</h3>
+            <ul>
+              <li><strong>智能分类页签</strong>：自动分为「程序 / 文档 / 文件夹 / 图片 / 压缩包 / 最近 7 天 / 其他」，支持鼠标悬停或点击切换。</li>
+              <li><strong>拖放与框选</strong>：可直接从资源管理器把文件拖进格子，支持鼠标框选多个文件批量打开或右键操作。</li>
+              <li><strong>置顶收纳盒</strong>：右键桌面空白处或格子标题栏可新建「固定盒子」，将常用项目或文档单独置顶展示。</li>
+              <li><strong>原生图标隐藏</strong>：开启后自动隐藏系统凌乱图标，退出程序或关闭开关时立即恢复原样。</li>
+              <li><strong>外观自适应</strong>：设置内提供 10 套主题配色与透明度调节，还能随壁纸明暗自动调整文字对比度。</li>
+            </ul>
+          </div>
+          <div class="lang-en">
+            <p>Launch <code>DesktopAssistant.exe</code> to automatically group scattered desktop shortcuts and files into clean translucent desktop grids.</p>
+            <h3>How to Use</h3>
+            <ul>
+              <li><strong>Smart Category Tabs</strong>: Auto-sorts into Programs, Documents, Folders, Images, Archives, Recent 7 Days, and Other (switch on hover or click).</li>
+              <li><strong>Drag &amp; Drop + Multi-Select</strong>: Drag files straight from File Explorer into grids; marquee-select items for quick launch or native shell context menu.</li>
+              <li><strong>Custom Pin Boxes</strong>: Create dedicated pinned boxes to keep active project folders or tools always within reach.</li>
+              <li><strong>Native Icon Toggle</strong>: Optionally hides cluttered Windows desktop icons while running and restores them cleanly on exit.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-svg-box">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+            <rect width="800" height="450" fill="#0f172a"/>
+            <rect x="30" y="28" width="490" height="394" rx="14" fill="#1e293b" stroke="#475569"/>
+            <text x="52" y="60" fill="#f8fafc" font-size="16" font-weight="700" font-family="Segoe UI">Desktop (42)</text>
+            <rect x="52" y="76" width="74" height="24" rx="6" fill="#3b82f6"/>
+            <text x="89" y="92" text-anchor="middle" fill="#fff" font-size="11" font-family="Segoe UI">Programs</text>
+            <rect x="134" y="76" width="76" height="24" rx="6" fill="#0f172a"/>
+            <text x="172" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11" font-family="Segoe UI">Documents</text>
+            <rect x="218" y="76" width="66" height="24" rx="6" fill="#0f172a"/>
+            <text x="251" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11" font-family="Segoe UI">Folders</text>
+            <rect x="292" y="76" width="66" height="24" rx="6" fill="#0f172a"/>
+            <text x="325" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11" font-family="Segoe UI">Images</text>
+            <rect x="366" y="76" width="78" height="24" rx="6" fill="#0f172a"/>
+            <text x="405" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11" font-family="Segoe UI">Recent 7d</text>
+            <rect x="52" y="118" width="98" height="82" rx="10" fill="#0f172a"/>
+            <text x="101" y="162" text-anchor="middle" fill="#e2e8f0" font-size="12" font-family="Segoe UI">⚡ Code</text>
+            <rect x="164" y="118" width="98" height="82" rx="10" fill="#0f172a"/>
+            <text x="213" y="162" text-anchor="middle" fill="#e2e8f0" font-size="12" font-family="Segoe UI">📄 Report.pdf</text>
+            <rect x="276" y="118" width="98" height="82" rx="10" fill="#0f172a"/>
+            <text x="325" y="162" text-anchor="middle" fill="#e2e8f0" font-size="12" font-family="Segoe UI">📁 Docs</text>
+            <rect x="388" y="118" width="98" height="82" rx="10" fill="#0f172a"/>
+            <text x="437" y="162" text-anchor="middle" fill="#e2e8f0" font-size="12" font-family="Segoe UI">📦 Build.zip</text>
+            <rect x="52" y="220" width="434" height="176" rx="10" fill="#0f172a" stroke="#334155"/>
+            <text x="68" y="246" fill="#93c5fd" font-size="12" font-weight="700" font-family="Segoe UI">📌 Pin Box · Project Workspace</text>
+            <rect x="68" y="264" width="120" height="106" rx="8" fill="#1e293b"/>
+            <text x="128" y="320" text-anchor="middle" fill="#f1f5f9" font-size="12" font-family="Segoe UI">📁 Sprint_Docs</text>
+            <rect x="204" y="264" width="120" height="106" rx="8" fill="#1e293b"/>
+            <text x="264" y="320" text-anchor="middle" fill="#f1f5f9" font-size="12" font-family="Segoe UI">📊 Plan.xlsx</text>
+            <rect x="544" y="28" width="226" height="394" rx="14" fill="#1e293b" stroke="#475569"/>
+            <text x="564" y="64" fill="#f8fafc" font-size="15" font-weight="700" font-family="Segoe UI">⚙ 13 Settings Tabs</text>
+            <text x="564" y="98" fill="#94a3b8" font-size="12" font-family="Segoe UI">• 10 Built-in Themes</text>
+            <text x="564" y="124" fill="#94a3b8" font-size="12" font-family="Segoe UI">• Opacity &amp; Corner Radius</text>
+            <text x="564" y="150" fill="#94a3b8" font-size="12" font-family="Segoe UI">• Hover / Click Tab Switch</text>
+            <text x="564" y="176" fill="#94a3b8" font-size="12" font-family="Segoe UI">• Auto-Size Window</text>
+            <text x="564" y="202" fill="#94a3b8" font-size="12" font-family="Segoe UI">• 100% Bilingual UI</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Search -->
+    <section id="g2" class="guide-section">
+      <div class="guide-grid">
+        <div>
+          <h2><span class="lang-zh">02 · 极速文件搜索与全文内容检索</span><span class="lang-en">02 · Instant File &amp; Full-Text Content Search</span></h2>
+          <div class="lang-zh">
+            <p>找不到文件、甚至连文件名都忘了，只记得文档里出现过几个词？双击 <span class="kbd">Ctrl</span> 即可秒开搜索框。</p>
+            <h3>功能亮点</h3>
+            <ul>
+              <li><strong>5 大搜索页签</strong>：全部、搜文件、搜内容、应用与设置、已开窗口，另有「电脑清理大师」直达入口。</li>
+              <li><strong>汉字全拼 / 首字母匹配</strong>：勾选「汉字简拼音」，输入 <code>wx</code> 即可直达微信或中文文档。</li>
+              <li><strong>全文内容搜索</strong>：支持深入检索 <code>.docx</code>、<code>.pdf</code>、<code>.xlsx</code>、<code>.txt</code>、<code>.md</code> 与代码文件内部正文。</li>
+              <li><strong>快捷筛选与右侧预览</strong>：提供「最近文档 / PDF / 图片 / 大文件 &gt;10MB」筛选；右侧可实时预览正文、PDF 分页、图片与代码高亮（<span class="kbd">Enter</span> 打开，<span class="kbd">Ctrl+Enter</span> 定位目录）。</li>
+            </ul>
+          </div>
+          <div class="lang-en">
+            <p>Forgot where a file is — or even its filename — and only remember a few words inside? Double-tap <span class="kbd">Ctrl</span> to open the spotlight search window.</p>
+            <h3>Highlights</h3>
+            <ul>
+              <li><strong>5 Search Modes</strong>: All, Files, Content, Apps &amp; Settings, and Open Windows — plus a quick-launch button for PC Cleaner Master.</li>
+              <li><strong>Pinyin &amp; Initials</strong>: Match Chinese filenames effortlessly by typing initials.</li>
+              <li><strong>Full-Text Content Search</strong>: Searches inside <code>.docx</code>, <code>.pdf</code>, <code>.xlsx</code>, <code>.txt</code>, <code>.md</code>, and source files.</li>
+              <li><strong>Instant Preview</strong>: View formatted text, paginated PDFs, images, and code right inside the preview pane (<span class="kbd">Enter</span> to open, <span class="kbd">Ctrl+Enter</span> to reveal in Explorer).</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-svg-box">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+            <rect width="800" height="450" fill="#f8fafc"/>
+            <rect x="24" y="20" width="540" height="36" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="2"/>
+            <text x="40" y="43" fill="#0f172a" font-size="14" font-family="Segoe UI">🔍  quarterly budget</text>
+            <rect x="580" y="22" width="90" height="32" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+            <text x="625" y="42" text-anchor="middle" fill="#2563eb" font-size="12" font-family="Segoe UI">✓ Pinyin</text>
+            <rect x="680" y="22" width="96" height="32" rx="6" fill="#3b82f6"/>
+            <text x="728" y="42" text-anchor="middle" fill="#fff" font-size="12" font-family="Segoe UI">Preview On</text>
+            <rect x="24" y="70" width="66" height="24" rx="6" fill="#e2e8f0"/>
+            <text x="57" y="86" text-anchor="middle" fill="#334155" font-size="11" font-family="Segoe UI">All</text>
+            <rect x="98" y="70" width="66" height="24" rx="6" fill="#e2e8f0"/>
+            <text x="131" y="86" text-anchor="middle" fill="#334155" font-size="11" font-family="Segoe UI">Files</text>
+            <rect x="172" y="70" width="80" height="24" rx="6" fill="#3b82f6"/>
+            <text x="212" y="86" text-anchor="middle" fill="#fff" font-size="11" font-family="Segoe UI">Content</text>
+            <rect x="24" y="108" width="370" height="316" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <rect x="34" y="120" width="350" height="68" rx="8" fill="#dbeafe"/>
+            <text x="46" y="146" fill="#0f172a" font-size="13" font-weight="700" font-family="Segoe UI">📄 Project_Plan_2026.docx</text>
+            <text x="46" y="168" fill="#334155" font-size="11" font-family="Segoe UI">...approved quarterly budget for Q4...</text>
+            <rect x="34" y="198" width="350" height="68" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+            <text x="46" y="224" fill="#0f172a" font-size="13" font-weight="700" font-family="Segoe UI">📕 Finance_Summary.pdf</text>
+            <text x="46" y="246" fill="#64748b" font-size="11" font-family="Segoe UI">...Page 2: quarterly budget breakdown...</text>
+            <rect x="410" y="108" width="366" height="316" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="430" y="140" fill="#0f172a" font-size="14" font-weight="700" font-family="Segoe UI">Document Preview</text>
+            <line x1="430" y1="154" x2="756" y2="154" stroke="#e2e8f0"/>
+            <text x="430" y="184" fill="#334155" font-size="12" font-family="Segoe UI">Section 2.1 Executive Summary</text>
+            <rect x="430" y="198" width="120" height="20" rx="4" fill="#fef08a"/>
+            <text x="434" y="212" fill="#0f172a" font-size="12" font-weight="700" font-family="Segoe UI">quarterly budget</text>
+            <text x="430" y="244" fill="#64748b" font-size="11.5" font-family="Segoe UI">Supports .docx / .pdf / .xlsx / .md / code</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: PC Cleaner -->
+    <section id="g3" class="guide-section">
+      <div class="guide-grid">
+        <div>
+          <h2><span class="lang-zh">03 · 电脑清理大师与聊天软件无损迁移</span><span class="lang-en">03 · PC Cleaner Master &amp; Lossless Chat Migration</span></h2>
+          <div class="lang-zh">
+            <p>C 盘空间告急？内置 4 大模块帮你安全腾出几十 GB 空间，且清理过程全程留痕可追溯。</p>
+            <ul>
+              <li><strong>垃圾清理</strong>：涵盖 35+ 项系统与软件缓存（Windows 更新、WinSxS 组件、浏览器缓存、NVIDIA/DirectX 着色器、开发与游戏缓存），按「安全推荐 / 谨慎清理」清晰分级。</li>
+              <li><strong>空间分析</strong>：全盘扫描所有目录，支持逐层下钻、大文件前 50 排行与 8 类文件空间分布统计。</li>
+              <li><strong>聊天数据迁移</strong>：支持 <strong>微信、企业微信、QQ、飞书、钉钉、Telegram、Discord、WhatsApp、Slack、Teams</strong>。迁移前自动检查进程退出并校验文件数量，通过 NTFS 目录联接搬家到 D/E 盘，聊天软件无需重新设置路径。</li>
+              <li><strong>清理结果报表</strong>：永久保存每次清理历史，显示磁盘清理前后对比条，一键复制文本或导出 <code>.xlsx</code> 与 <code>.pdf</code> 双语报告。</li>
+            </ul>
+          </div>
+          <div class="lang-en">
+            <p>Low on Drive C: space? Four dedicated modules help you reclaim gigabytes safely with full auditability.</p>
+            <ul>
+              <li><strong>Junk Clean</strong>: 35+ rules covering Windows Update, WinSxS, browser caches, GPU shader caches, and dev caches with clear safety badges.</li>
+              <li><strong>Space Analysis</strong>: Full-disk scan with folder drill-down, Top 50 large files, and file-type breakdown.</li>
+              <li><strong>Chat Migration</strong>: Losslessly move data for <strong>WeChat, WeCom, QQ, Feishu, DingTalk, Telegram, Discord, WhatsApp, Slack, and Teams</strong> to another drive via NTFS Junctions with process-lock guards and automatic rollback.</li>
+              <li><strong>Clean Reports</strong>: Persistent cleanup history with before/after drive bars and one-click <code>.xlsx</code> &amp; <code>.pdf</code> bilingual exports.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-svg-box">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+            <rect width="800" height="450" fill="#f8fafc"/>
+            <text x="28" y="44" fill="#0f172a" font-size="18" font-weight="700" font-family="Segoe UI">PC Cleaner Master</text>
+            <rect x="230" y="22" width="90" height="28" rx="6" fill="#e2e8f0"/>
+            <text x="275" y="40" text-anchor="middle" fill="#334155" font-size="11" font-family="Segoe UI">Junk Clean</text>
+            <rect x="328" y="22" width="104" height="28" rx="6" fill="#e2e8f0"/>
+            <text x="380" y="40" text-anchor="middle" fill="#334155" font-size="11" font-family="Segoe UI">Space Analysis</text>
+            <rect x="440" y="22" width="104" height="28" rx="6" fill="#e2e8f0"/>
+            <text x="492" y="40" text-anchor="middle" fill="#334155" font-size="11" font-family="Segoe UI">Chat Migration</text>
+            <rect x="552" y="22" width="104" height="28" rx="6" fill="#3b82f6"/>
+            <text x="604" y="40" text-anchor="middle" fill="#fff" font-size="11" font-family="Segoe UI">Clean Reports</text>
+            <rect x="28" y="72" width="174" height="70" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="44" y="96" fill="#64748b" font-size="11" font-family="Segoe UI">Selected Before</text>
+            <text x="44" y="126" fill="#0f172a" font-size="20" font-weight="700" font-family="Segoe UI">12.84 GB</text>
+            <rect x="216" y="72" width="174" height="70" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="232" y="96" fill="#64748b" font-size="11" font-family="Segoe UI">Actual Freed</text>
+            <text x="232" y="126" fill="#10b981" font-size="20" font-weight="700" font-family="Segoe UI">12.84 GB</text>
+            <rect x="404" y="72" width="174" height="70" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="420" y="96" fill="#64748b" font-size="11" font-family="Segoe UI">Cleaned / Skipped</text>
+            <text x="420" y="126" fill="#3b82f6" font-size="20" font-weight="700" font-family="Segoe UI">10,415 / 0</text>
+            <rect x="592" y="72" width="180" height="70" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="608" y="96" fill="#64748b" font-size="11" font-family="Segoe UI">Export Formats</text>
+            <text x="608" y="126" fill="#0f172a" font-size="18" font-weight="700" font-family="Segoe UI">.xlsx / .pdf</text>
+            <rect x="28" y="160" width="744" height="114" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="46" y="186" fill="#0f172a" font-size="13" font-weight="700" font-family="Segoe UI">Drive C: Space Comparison (Before → After)</text>
+            <rect x="130" y="204" width="540" height="14" rx="7" fill="#e2e8f0"/>
+            <rect x="130" y="204" width="490" height="14" rx="7" fill="#ef4444"/>
+            <rect x="130" y="232" width="540" height="14" rx="7" fill="#e2e8f0"/>
+            <rect x="130" y="232" width="340" height="14" rx="7" fill="#3b82f6"/>
+            <rect x="470" y="232" width="150" height="14" rx="7" fill="#10b981"/>
+            <rect x="28" y="290" width="744" height="132" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+            <text x="46" y="318" fill="#0f172a" font-size="13" font-weight="700" font-family="Segoe UI">10 Supported Chat Apps (Lossless NTFS Junction)</text>
+            <text x="46" y="348" fill="#334155" font-size="12" font-family="Segoe UI">✓ WeChat / WeCom / QQ / Feishu / DingTalk</text>
+            <text x="46" y="376" fill="#334155" font-size="12" font-family="Segoe UI">✓ Telegram Desktop / Discord / WhatsApp / Slack / Microsoft Teams</text>
+            <text x="46" y="404" fill="#10b981" font-size="11.5" font-weight="600" font-family="Segoe UI">Process check + full copy verify + automatic rollback on error</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Multi-Clipboard -->
+    <section id="g4" class="guide-section">
+      <div class="guide-grid">
+        <div>
+          <h2><span class="lang-zh">04 · 多剪贴板与顺序连贴</span><span class="lang-en">04 · Multi-Clipboard &amp; Sequential Paste</span></h2>
+          <div class="lang-zh">
+            <p>复制新内容再也不用担心覆盖掉上一条！软件自动在本地保存你复制过的文字和图片历史。</p>
+            <ul>
+              <li><strong>图文兼收</strong>：自动记录文本片段、文件路径以及截图/复制的 PNG 图片（含 SHA-256 自动去重）。</li>
+              <li><strong>随时回填</strong>：打开「多粘贴板」即可浏览、搜索历史记录并点击重新放入剪贴板。</li>
+              <li><strong>顺序连贴模式</strong>：适合批量填写表格或表单——先连续复制多项内容，再开启连贴逐格按下 <span class="kbd">Ctrl+V</span> 即可按顺序自动填入。</li>
+            </ul>
+          </div>
+          <div class="lang-en">
+            <p>Never lose copied snippets again. Desktop Assistant logs both text and image clipboard history locally.</p>
+            <ul>
+              <li><strong>Text &amp; Images</strong>: Captures text, paths, and PNG images with automatic SHA-256 deduplication.</li>
+              <li><strong>Instant Recall</strong>: Browse or search history anytime and click to re-copy.</li>
+              <li><strong>Sequential Paste</strong>: Copy multiple fields in a row, then paste them one-by-one into forms automatically.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-svg-box">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+            <rect width="800" height="450" fill="#0f172a"/>
+            <rect x="40" y="36" width="720" height="378" rx="16" fill="#1e293b" stroke="#475569"/>
+            <text x="68" y="76" fill="#f8fafc" font-size="17" font-weight="700" font-family="Segoe UI">📋 Multi-Clipboard History (Text &amp; Image)</text>
+            <rect x="68" y="98" width="340" height="86" rx="10" fill="#0f172a" stroke="#3b82f6"/>
+            <text x="84" y="126" fill="#93c5fd" font-size="12" font-weight="700" font-family="Segoe UI">#1 · Text Snippet</text>
+            <text x="84" y="156" fill="#f1f5f9" font-size="12.5" font-family="Segoe UI">INV-2026-0842-RUST</text>
+            <rect x="68" y="198" width="340" height="86" rx="10" fill="#0f172a" stroke="#334155"/>
+            <text x="84" y="226" fill="#6ee7b7" font-size="12" font-weight="700" font-family="Segoe UI">#2 · Image Capture (1920×1080)</text>
+            <text x="84" y="256" fill="#cbd5e1" font-size="12.5" font-family="Segoe UI">🖼️ UI_Palette_Card.png (Saved)</text>
+            <rect x="68" y="298" width="340" height="86" rx="10" fill="#0f172a" stroke="#334155"/>
+            <text x="84" y="326" fill="#fcd34d" font-size="12" font-weight="700" font-family="Segoe UI">#3 · Command</text>
+            <text x="84" y="356" fill="#cbd5e1" font-size="12.5" font-family="Segoe UI">https://xxc666.com</text>
+            <rect x="432" y="98" width="300" height="286" rx="10" fill="#0f172a" stroke="#334155"/>
+            <text x="454" y="132" fill="#f8fafc" font-size="14" font-weight="700" font-family="Segoe UI">⚡ Sequential Paste Preview</text>
+            <rect x="454" y="152" width="256" height="96" rx="8" fill="#1e293b"/>
+            <rect x="470" y="166" width="60" height="68" rx="6" fill="#3b82f6"/>
+            <rect x="542" y="166" width="60" height="68" rx="6" fill="#10b981"/>
+            <rect x="614" y="166" width="80" height="68" rx="6" fill="#334155"/>
+            <text x="454" y="280" fill="#94a3b8" font-size="12" font-family="Segoe UI">Paste #1 → Field A</text>
+            <text x="454" y="306" fill="#94a3b8" font-size="12" font-family="Segoe UI">Paste #2 → Field B</text>
+            <text x="454" y="332" fill="#94a3b8" font-size="12" font-family="Segoe UI">Paste #3 → Field C</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Screenshot & OCR -->
+    <section id="g5" class="guide-section">
+      <div class="guide-grid">
+        <div>
+          <h2><span class="lang-zh">05 · 多功能截图与本地 OCR 文字识别</span><span class="lang-en">05 · Smart Screenshot &amp; Offline OCR</span></h2>
+          <div class="lang-zh">
+            <ul>
+              <li><strong>区域标注截图 (<span class="kbd">Alt+Z</span>)</strong>：支持矩形、椭圆、箭头、画笔、荧光笔、文字与<strong>马赛克打码</strong>，选区内可直接点击 <strong>「📝 识字」</strong> 提取中英文文本，或点击 <strong>「🌐 翻译」(<span class="kbd">Ctrl+T</span>)</strong> 自动识字并弹出免费中英互译窗口。</li>
+              <li><strong>智能窗口截图 (<span class="kbd">Ctrl+Alt+Z</span>)</strong>：鼠标移动实时高亮识别窗口无阴影边界，左键或 <span class="kbd">Enter</span> 瞬间截取。</li>
+              <li><strong>全屏截图 (<span class="kbd">Ctrl+Alt+X</span>)</strong>：一键截取全屏并自动复制/保存。</li>
+              <li><strong>贴心提示</strong>：所有截图引导与完成弹窗均居中屏幕，字号按 1080p(12号) / 2K(14号) / 4K(16号) 自适应，3 秒后平滑渐隐、5 秒自动关闭。</li>
+            </ul>
+          </div>
+          <div class="lang-en">
+            <ul>
+              <li><strong>Region Capture (<span class="kbd">Alt+Z</span>)</strong>: Annotate with Rect, Oval, Arrow, Pen, Highlighter, Text, and <strong>Mosaic Blur</strong>, click <strong>OCR</strong> to extract text offline, or click <strong>🌐 Trans (<span class="kbd">Ctrl+T</span>)</strong> to OCR &amp; translate immediately.</li>
+              <li><strong>Smart Window Capture (<span class="kbd">Ctrl+Alt+Z</span>)</strong>: Hover over any window for shadow-free detection; click or press <span class="kbd">Enter</span> to capture.</li>
+              <li><strong>Fullscreen Capture (<span class="kbd">Ctrl+Alt+X</span>)</strong>: Instant capture to clipboard &amp; disk.</li>
+              <li><strong>Adaptive Prompts</strong>: Centered on screen (12pt/14pt/16pt for 1080p/2K/4K), smoothly fading from 3s to 5s.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-svg-box">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+            <rect width="800" height="450" fill="#0b132b"/>
+            <rect x="44" y="34" width="712" height="270" rx="12" fill="#0f172a" stroke="#3b82f6" stroke-width="2.5"/>
+            <rect x="80" y="68" width="180" height="90" rx="6" fill="none" stroke="#ef4444" stroke-width="3"/>
+            <line x1="286" y1="112" x2="390" y2="112" stroke="#fb8c00" stroke-width="4" stroke-linecap="round"/>
+            <rect x="420" y="76" width="18" height="18" fill="#475569"/>
+            <rect x="438" y="76" width="18" height="18" fill="#64748b"/>
+            <rect x="420" y="94" width="18" height="18" fill="#64748b"/>
+            <rect x="438" y="94" width="18" height="18" fill="#334155"/>
+            <text x="420" y="136" fill="#94a3b8" font-size="12" font-family="Segoe UI">Mosaic Redaction</text>
+            <rect x="80" y="186" width="640" height="92" rx="8" fill="#1e293b" stroke="#10b981"/>
+            <text x="102" y="218" fill="#6ee7b7" font-size="13" font-weight="700" font-family="Segoe UI">📝 Offline Windows OCR Result</text>
+            <text x="102" y="248" fill="#e2e8f0" font-size="13" font-family="Segoe UI">"Extracted text is ready to paste anywhere — 100% offline."</text>
+            <rect x="110" y="330" width="580" height="44" rx="10" fill="#1e293b" stroke="#334155"/>
+            <text x="400" y="357" text-anchor="middle" fill="#e2e8f0" font-size="13" font-family="Segoe UI">Rect · Oval · Arrow · Pen · Highlighter · Text · Mosaic · 📝 OCR · ✓ Save</text>
+            <text x="400" y="408" text-anchor="middle" fill="#94a3b8" font-size="12" font-family="Segoe UI">Alt+Z Region · Ctrl+Alt+Z Window · Ctrl+Alt+X Fullscreen</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Monitor, Tools & Hotkeys -->
+    <section id="g6" class="guide-section">
+      <h2><span class="lang-zh">06 · 硬件监控、效率工具与常见热键</span><span class="lang-en">06 · Hardware Monitor, Built-in Tools &amp; Hotkeys</span></h2>
+      <div class="lang-zh">
+        <ul>
+          <li><strong>一键直达（熄屏 &amp; 老板键）</strong>：支持自定义快捷键，<code>Ctrl + Alt + F12</code> 全屏纯黑熄屏（移动鼠标不亮屏，再按恢复）；<code>Ctrl + Alt + F11</code> 一键切换高仿 Microsoft Word / WPS 可编辑文档界面。</li>
+          <li><strong>硬件资源监控</strong>：悬浮展示 CPU（温度/频率/功耗/风扇）、显卡、内存与网络实时速率曲线。支持通过 <code>PawnIO</code> 驱动读取 AMD Ryzen / Intel 与主板风扇（不装驱动也会自动回落，不影响其他功能）。</li>
+          <li><strong>加密便条 + Windows Hello</strong>：AES-256-GCM 本地加密存储，支持指纹/人脸/PIN 解锁与隐藏便条。</li>
+          <li><strong>日历天气 &amp; 每日壁纸</strong>：1900–2100 万年农历、法定节假日、全国县区与全球城镇实时 7 天天气、必应每日壁纸与自动亮度适配。</li>
+          <li><strong>免费文本与截图翻译</strong>：免 API Key、Google / MyMemory 双通道自动兜底，支持 <span class="kbd">Alt+T</span> 快捷翻译与截图工具栏 <span class="kbd">Ctrl+T</span> 一键截图翻译（智能中英互译 / 中→英 / 英→中）。</li>
+          <li><strong>网络代理 &amp; 定时关机</strong>：在「设置 → 常规」支持默认跟随 Windows 系统代理或自定义 HTTP/SOCKS5 代理（全局生效于更新/翻译/天气/壁纸）；内置定时关机/重启/睡眠/休眠（支持倒计时、指定时刻每日重复、60 秒防误触提醒与托盘一键取消）。</li>
+          <li><strong>SNTP 对时 / WebDAV 同步 / 模块诊断</strong>：支持原子钟校时、私有 WebDAV 备份，以及托盘菜单「导出诊断信息…」一键生成脱敏排障包。</li>
+        </ul>
+      </div>
+      <div class="lang-en">
+        <ul>
+          <li><strong>Quick Actions (Screen Off &amp; Boss Key)</strong>: <code>Ctrl + Alt + F12</code> turns displays pure black without waking on mouse movement (press again to restore); <code>Ctrl + Alt + F11</code> toggles a realistic editable Word / WPS Writer window.</li>
+          <li><strong>Hardware Monitor</strong>: Floating overlay for CPU (temp/clock/power/fan via optional <code>PawnIO</code> driver), GPU, RAM, and live network graph.</li>
+          <li><strong>Encrypted Notes + Windows Hello</strong>: AES-256-GCM local encryption with biometric/PIN unlock.</li>
+          <li><strong>Calendar, Weather &amp; Wallpaper</strong>: 1900–2100 lunar calendar, holidays, county/district &amp; global town 7-day weather, and Bing Daily Wallpaper.</li>
+          <li><strong>Free Text &amp; Screenshot Translate</strong>: No API key needed (Google / MyMemory fallback). Press <span class="kbd">Alt+T</span> or click 🌐 Trans (<span class="kbd">Ctrl+T</span>) in region screenshot for Smart ZH↔EN translation.</li>
+          <li><strong>Network Proxy &amp; Scheduled Shutdown</strong>: Defaults to Windows System Proxy or custom HTTP/SOCKS5 proxy (Settings → General, global for updates/translation/weather/wallpaper); includes scheduled Shutdown/Restart/Sleep/Hibernate with countdown, daily schedule, 60s cancel/snooze warning, and tray quick-cancel.</li>
+          <li><strong>SNTP, WebDAV &amp; Diagnostics</strong>: Atomic clock sync, private WebDAV sync, and 1-click redacted diagnostics export from the tray menu.</li>
+        </ul>
+      </div>
+
+      <table class="guide-table">
+        <thead>
+          <tr>
+            <th><span class="lang-zh">功能</span><span class="lang-en">Feature</span></th>
+            <th><span class="lang-zh">默认快捷键</span><span class="lang-en">Default Hotkey</span></th>
+            <th><span class="lang-zh">说明</span><span class="lang-en">Description</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="lang-zh">极速搜索</span><span class="lang-en">Quick Search</span></td><td><span class="kbd">Ctrl</span> × 2</td><td><span class="lang-zh">双击 Ctrl 呼出（支持文件名与全文搜索）</span><span class="lang-en">Double-tap Ctrl anywhere</span></td></tr>
+          <tr><td><span class="lang-zh">区域截图</span><span class="lang-en">Region Screenshot</span></td><td><span class="kbd">Alt + Z</span></td><td><span class="lang-zh">框选区域、标注、打码与 OCR 识字</span><span class="lang-en">Area capture, annotate, mosaic &amp; OCR</span></td></tr>
+          <tr><td><span class="lang-zh">智能窗口截图</span><span class="lang-en">Window Screenshot</span></td><td><span class="kbd">Ctrl + Alt + Z</span></td><td><span class="lang-zh">悬停识别窗口轮廓一键截取</span><span class="lang-en">Hover &amp; click window capture</span></td></tr>
+          <tr><td><span class="lang-zh">全屏截图</span><span class="lang-en">Fullscreen Screenshot</span></td><td><span class="kbd">Ctrl + Alt + X</span></td><td><span class="lang-zh">截取整个屏幕</span><span class="lang-en">Instant fullscreen capture</span></td></tr>
+          <tr><td><span class="lang-zh">免费快捷翻译</span><span class="lang-en">Quick Translate</span></td><td><span class="kbd">Alt + T</span></td><td><span class="lang-zh">弹出免费中英互译窗口（免 API Key）</span><span class="lang-en">Open free ZH↔EN translate dialog</span></td></tr>
+          <tr><td><span class="lang-zh">一键熄屏</span><span class="lang-en">Screen Off</span></td><td><span class="kbd">Ctrl + Alt + F12</span></td><td><span class="lang-zh">纯黑熄屏（移动鼠标不亮屏，再按恢复）</span><span class="lang-en">Pure-black screen off (press again to wake)</span></td></tr>
+          <tr><td><span class="lang-zh">老板键</span><span class="lang-en">Boss Key</span></td><td><span class="kbd">Ctrl + Alt + F11</span></td><td><span class="lang-zh">切换高仿 Word / WPS 可编辑界面</span><span class="lang-en">Toggle realistic Word / WPS window</span></td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-copy">
+        <p class="copyright-main"><strong>© 2026 PowerPanda · All rights reserved · Made by Xichen Studio</strong></p>
+        <p class="copyright-contact">
+          WeChat: powerpanda · <a href="https://xxc666.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">https://xxc666.com</a>
+          · <span class="lang-zh">建议和问题反馈：发信到</span><span class="lang-en">Feedback &amp; Issues:</span>
+          <span>szpanda<img src="assets/at.svg" alt="[at]" style="width:14px;height:14px;vertical-align:-2px;margin:0 1px;display:inline-block" />outlook.com</span>
+          <span class="lang-zh">（如运行有问题请附上导出的诊断信息）</span><span class="lang-en">(Please attach exported diagnostics if reporting an issue)</span>
+        </p>
+        <p class="copyright-license">
+          <span class="lang-zh">本软件可免费用于个人学习与非商业日常使用（Free for personal &amp; non-commercial use），未经授权禁止用于商业销售或盈利性分发。</span>
+          <span class="lang-en">Free for personal learning and non-commercial daily use. Commercial sale or profit-driven distribution is prohibited without authorization.</span>
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const btn = document.getElementById("guideLangBtn");
+    function setGuideLang(lang) {
+      const en = lang === "en";
+      document.body.classList.toggle("is-en", en);
+      document.documentElement.lang = en ? "en" : "zh-CN";
+      localStorage.setItem("da_site_lang", en ? "en" : "zh");
+    }
+    const init = localStorage.getItem("da_site_lang") || (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
+    setGuideLang(init);
+    if (btn) btn.addEventListener("click", () => setGuideLang(document.body.classList.contains("is-en") ? "zh" : "en"));
+  </script>
+</body>
+</html>

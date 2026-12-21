@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title id="clDocTitle">桌面助手 · Desktop Assistant — 完整版本更新日志</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .cl-page-wrap { padding: 36px 0 80px; }
+    .cl-hero {
+      max-width: 960px;
+      margin: 0 auto 28px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 28px 30px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 18px;
+    }
+    .cl-hero h1 { font-size: clamp(24px, 3vw, 34px); margin: 6px 0 8px; }
+    .cl-hero p { color: var(--muted); max-width: 640px; font-size: 14.5px; }
+    .cl-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .cl-toolbar {
+      max-width: 960px;
+      margin: 0 auto 22px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .cl-search {
+      flex: 1 1 280px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    .cl-search:focus { border-color: var(--primary); }
+    .cl-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+    .cl-chip {
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--card-border);
+      background: rgba(15, 23, 42, 0.72);
+      color: var(--muted);
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .cl-chip:hover { border-color: rgba(96, 165, 250, 0.5); color: var(--text); }
+    .cl-chip.active {
+      background: rgba(59, 130, 246, 0.22);
+      border-color: rgba(96, 165, 250, 0.65);
+      color: #f8fafc;
+      font-weight: 600;
+    }
+    .cl-meta-line {
+      max-width: 960px;
+      margin: 0 auto 14px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-badge">DA</span>
+        <span class="brand-text" id="clBrandName">桌面助手</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html" id="clNavHome">返回首页</a>
+        <a href="guide.html" id="clNavGuide">使用说明书</a>
+        <a href="https://dl.xxc666.com/DesktopAssistant.exe" id="clNavDownload">下载最新版</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="clLangToggle" class="lang-btn" type="button">EN / 中文</button>
+        <a href="index.html#download" class="btn btn-primary btn-sm" id="clNavCta">立即下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="cl-page-wrap">
+    <div class="container">
+      <section class="cl-hero">
+        <div>
+          <span class="section-tag" id="clTag">完整历史归档 · 持续更新</span>
+          <h1 id="clHeading">全部版本更新记录</h1>
+          <p id="clDesc">官网首页仅保留最近 10 条版本更新记录；本页面完整收录自首个 Rust 版本以来的每一次功能新增、性能优化与问题修复。</p>
+        </div>
+        <div class="cl-hero-actions">
+          <a href="https://dl.xxc666.com/DesktopAssistant.exe" class="btn btn-primary" id="clHeroDl">⬇ 下载最新版本</a>
+          <a href="index.html" class="btn btn-outline" id="clHeroHome">← 返回官网首页</a>
+        </div>
+      </section>
+
+      <div class="cl-toolbar">
+        <input id="clSearchInput" class="cl-search" type="search" placeholder="按版本号或功能关键词搜索（例如 v2.4、系统、搜索、代理、清理）..." />
+        <div class="cl-filters">
+          <button type="button" class="cl-chip active" data-cl-scope="all" id="clChipAll">全部版本</button>
+          <button type="button" class="cl-chip" data-cl-scope="recent" id="clChipRecent">最近 10 条</button>
+          <button type="button" class="cl-chip" data-cl-scope="archive" id="clChipArchive">更早历史（第 11 条起）</button>
+        </div>
+      </div>
+
+      <div class="cl-meta-line" id="clMetaLine"></div>
+      <div id="fullChangelogList" class="changelog-list"></div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-copy">
+        <p class="copyright-main"><strong>© 2026 PowerPanda · All rights reserved · Made by Xichen Studio</strong></p>
+        <p class="copyright-contact">
+          WeChat: powerpanda  ·  <a href="https://xxc666.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">https://xxc666.com</a>
+          · <span id="clFooterFbPrefix">建议与问题反馈：发信至</span>
+          <span>szpanda<img src="assets/at.svg" alt="[at]" style="width:14px;height:14px;vertical-align:-2px;margin:0 1px;display:inline-block" />outlook.com</span>
+          <span id="clFooterFbHint">（如运行有问题，请附上导出的诊断信息）</span>
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="changelog-data.js"></script>
+  <script>
+    (function () {
+      let lang = localStorage.getItem("da_site_lang")
+        || (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
+      let scope = new URLSearchParams(window.location.search).get("scope") || "all";
+      if (!["all", "recent", "archive"].includes(scope)) scope = "all";
+
+      const limit = window.DA_CHANGELOG_HOME_LIMIT || 20;
+      const allEntries = window.DA_CHANGELOG || [];
+      const latestVer = allEntries.length ? allEntries[0].version : "";
+
+      const $ = (id) => document.getElementById(id);
+
+      function render() {
+        const isEn = lang === "en";
+        document.documentElement.lang = isEn ? "en" : "zh-CN";
+        $("clDocTitle").textContent = isEn
+          ? "Desktop Assistant — Full Version Changelog Archive"
+          : "桌面助手 · Desktop Assistant — 完整版本更新日志";
+        $("clBrandName").textContent = isEn ? "Desktop Assistant" : "桌面助手";
+        $("clNavHome").textContent = isEn ? "Back to Home" : "返回首页";
+        $("clNavGuide").textContent = isEn ? "User Guide" : "使用说明书";
+        $("clNavDownload").textContent = isEn ? "Download Latest" : "下载最新版";
+        $("clNavCta").textContent = isEn ? "Download" : "立即下载";
+        $("clTag").textContent = isEn ? "Complete Release Archive" : "完整历史归档 · 持续更新";
+        $("clHeading").textContent = isEn ? "Full Version Changelog" : "全部版本更新记录";
+        $("clDesc").textContent = isEn
+          ? `The homepage shows only the latest ${limit} releases to stay concise. Every release since our pure-Rust milestone is archived here.`
+          : `官网首页仅保留最近 ${limit} 条版本更新记录；本页面完整收录自首个 Rust 版本以来的每一次功能新增、性能优化与问题修复。`;
+        $("clHeroDl").textContent = isEn ? `⬇ Download ${latestVer} (x64)` : `⬇ 下载最新版 ${latestVer}`;
+        $("clHeroHome").textContent = isEn ? "← Back to Homepage" : "← 返回官网首页";
+        $("clSearchInput").placeholder = isEn
+          ? "Filter by version or keyword (e.g. v2.4, System, Search, Proxy, Cleaner)..."
+          : "按版本号或功能关键词搜索（例如 v2.4、系统、搜索、代理、清理）...";
+
+        const archivedCount = Math.max(0, allEntries.length - limit);
+        $("clChipAll").textContent = isEn ? `All Releases (${allEntries.length})` : `全部版本（${allEntries.length}）`;
+        $("clChipRecent").textContent = isEn ? `Latest ${limit}` : `最近 ${limit} 条`;
+        $("clChipArchive").textContent = isEn
+          ? `Earlier Archive (${archivedCount})`
+          : `更早历史（第 ${limit + 1} 条起 · ${archivedCount}）`;
+        $("clFooterFbPrefix").textContent = isEn ? "Feedback & Issues:" : "建议和问题反馈：发信到";
+        $("clFooterFbHint").textContent = isEn
+          ? "(Please attach exported diagnostics if reporting an issue)"
+          : "（如运行有问题请附上导出的诊断信息）";
+
+        document.querySelectorAll("[data-cl-scope]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-cl-scope") === scope);
+        });
+
+        let pool = allEntries;
+        if (scope === "recent") pool = allEntries.slice(0, limit);
+        else if (scope === "archive") pool = allEntries.slice(limit);
+
+        const q = ($("clSearchInput").value || "").trim().toLowerCase();
+        const filtered = !q ? pool : pool.filter((e) => {
+          const blob = [
+            e.version,
+            e.date,
+            e.titleZh,
+            e.titleEn,
+            ...(e.itemsZh || []),
+            ...(e.itemsEn || [])
+          ].join(" ").toLowerCase();
+          return blob.includes(q);
+        });
+
+        $("clMetaLine").textContent = isEn
+          ? `Showing ${filtered.length} of ${allEntries.length} total releases · Latest: ${latestVer}`
+          : `当前显示 ${filtered.length} 条记录（共收录 ${allEntries.length} 个正式版本 · 最新版本：${latestVer}）`;
+
+        window.renderChangelogCards($("fullChangelogList"), filtered, lang);
+      }
+
+      $("clLangToggle").addEventListener("click", () => {
+        lang = lang === "zh" ? "en" : "zh";
+        localStorage.setItem("da_site_lang", lang);
+        render();
+      });
+
+      $("clSearchInput").addEventListener("input", render);
+
+      document.querySelectorAll("[data-cl-scope]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          scope = btn.getAttribute("data-cl-scope");
+          render();
+        });
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

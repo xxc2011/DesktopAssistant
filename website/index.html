@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title data-i18n="meta.title">桌面助手 · Desktop Assistant — 约 8M 纯血 Rust 桌面效率与系统清理神器</title>
+  <meta name="description" data-i18n-content="meta.desc" content="桌面凌乱一键整理、C盘空间清理与聊天软件无损迁移、毫秒级全文内容搜索、多剪贴板、多功能截图与OCR文字识别、PawnIO硬件监控——纯正 Rust + Win32 + Direct2D 打造。" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-1"></div>
+  <div class="bg-glow bg-glow-2"></div>
+
+  <!-- Navigation -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#" class="brand">
+        <span class="brand-badge">DA</span>
+        <span class="brand-text">
+          <strong data-i18n="brand.name">桌面助手</strong>
+        </span>
+      </a>
+      <nav class="nav-links">
+        <a href="#simulator" data-i18n="nav.simulator">在线模拟</a>
+        <a href="#scenarios" data-i18n="nav.scenarios">痛点场景</a>
+        <a href="#advantages" data-i18n="nav.advantages">核心优势</a>
+        <a href="#toolkit" data-i18n="nav.toolkit">全能工具箱</a>
+        <a href="#changelog" data-i18n="nav.changelog">更新日志</a>
+        <a href="guide.html" data-i18n="nav.guide">使用说明书</a>
+        <a href="#privacy" data-i18n="nav.privacy">隐私与安全</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="langToggle" class="btn btn-ghost" type="button" aria-label="Switch Language">
+          <span class="lang-pill">中 / EN</span>
+        </button>
+        <a href="#download" class="btn btn-primary" data-i18n="nav.cta">免费获取</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="hero">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <div class="eyebrow" data-i18n="hero.eyebrow">⚡ 纯血 Rust 编写 · 单文件约 8M · 零依赖双击即用</div>
+        <h1 data-i18n="hero.title">
+          桌面太乱？C盘爆红？<br />文件只记得词却忘了名字？<br /><span class="gradient-text">一个约 8M 桌面助手全搞定。</span>
+        </h1>
+        <p class="hero-sub" data-i18n="hero.subtitle">
+          不用装七八个臃肿软件。开机自动整理桌面格子，C盘深度瘦身并支持微信/QQ/TG 等 10 款聊天软件无损搬家；双击 Ctrl 极速搜文件与文档正文，自带多剪贴板连贴、截图打码 OCR、硬件温度功耗监控、加密便条、日历天气与 Word/WPS 老板键——100% 本地离线，隐私零上传。
+        </p>
+        <div class="hero-cta">
+          <a href="#simulator" class="btn btn-primary btn-lg" data-i18n="hero.btnSim">▶ 在线模拟体验</a>
+          <a href="#scenarios" class="btn btn-outline btn-lg" data-i18n="hero.btnPrimary">看看它能帮你解决什么</a>
+        </div>
+        <div class="hero-stats">
+          <div class="stat-item">
+            <span class="stat-num" data-i18n="hero.statSize">约 8M</span>
+            <span class="stat-label" data-i18n="hero.stat1">单文件绿色便携</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-num">&lt; 500 ms</span>
+            <span class="stat-label" data-i18n="hero.stat2">毫秒级冷启动</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-num">35+</span>
+            <span class="stat-label" data-i18n="hero.stat3">深度清理与效率模块</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-num">0</span>
+            <span class="stat-label" data-i18n="hero.stat4">云端上传与遥测</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="visual-card">
+          <div class="visual-toolbar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <span class="visual-caption" data-i18n="hero.visualLabel">演示效果 · 已隐藏真实个人隐私信息</span>
+            <button id="tidyToggle" class="tidy-switch" type="button" data-i18n="hero.tidyBtn">✨ 模拟：凌乱 → 整齐</button>
+          </div>
+          <div class="visual-stage" id="heroStage">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" class="showcase-img">
+  <defs>
+    <linearGradient id="wp" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="45%" stop-color="#1e3a5f"/>
+      <stop offset="100%" stop-color="#0b132b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect class="showcase-img" fill="url(#wp)"/>
+  <circle cx="950" cy="140" r="220" fill="#3b82f6" opacity="0.14"/>
+  <circle cx="240" cy="540" r="240" fill="#10b981" opacity="0.12"/>
+
+  <!-- Main Organizer Window -->
+  <g filter="url(#sh)">
+    <rect x="64" y="54" width="760" height="540" rx="18" fill="#111827" fill-opacity="0.88" stroke="#475569" stroke-opacity="0.45" stroke-width="1.5"/>
+    <!-- Header -->
+    <text x="92" y="94" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Desktop (42)</text>
+    <text x="690" y="92" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="13">🔍 Search   ⚙ Settings</text>
+    <!-- Tabs -->
+    <rect x="92" y="114" width="94" height="30" rx="8" fill="#3b82f6"/>
+    <text x="139" y="134" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Programs</text>
+    <rect x="196" y="114" width="98" height="30" rx="8" fill="#1e293b"/>
+    <text x="245" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Documents</text>
+    <rect x="304" y="114" width="84" height="30" rx="8" fill="#1e293b"/>
+    <text x="346" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Folders</text>
+    <rect x="398" y="114" width="82" height="30" rx="8" fill="#1e293b"/>
+    <text x="439" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Images</text>
+    <rect x="490" y="114" width="90" height="30" rx="8" fill="#1e293b"/>
+    <text x="535" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Archives</text>
+    <rect x="590" y="114" width="108" height="30" rx="8" fill="#1e293b"/>
+    <text x="644" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Recent 7d</text>
+
+    <!-- Grid Items (Generic Demo Data) -->
+    <g font-family="Segoe UI, sans-serif" font-size="12" fill="#e2e8f0" text-anchor="middle">
+      <rect x="96" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="129" y="186" width="44" height="44" rx="10" fill="#3b82f6"/>
+      <text x="151" y="214" fill="#fff" font-size="18" font-weight="700">VS</text>
+      <text x="151" y="250">Code Editor</text>
+
+      <rect x="226" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="259" y="186" width="44" height="44" rx="10" fill="#10b981"/>
+      <text x="281" y="214" fill="#fff" font-size="18" font-weight="700">📄</text>
+      <text x="281" y="250">Q4_Plan.pdf</text>
+
+      <rect x="356" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="389" y="186" width="44" height="44" rx="10" fill="#f59e0b"/>
+      <text x="411" y="214" fill="#fff" font-size="18" font-weight="700">📁</text>
+      <text x="411" y="250">Work_Docs</text>
+
+      <rect x="486" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="519" y="186" width="44" height="44" rx="10" fill="#8b5cf6"/>
+      <text x="541" y="214" fill="#fff" font-size="18" font-weight="700">🎨</text>
+      <text x="541" y="250">Design_Kit</text>
+
+      <rect x="616" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="649" y="186" width="44" height="44" rx="10" fill="#ec4899"/>
+      <text x="671" y="214" fill="#fff" font-size="18" font-weight="700">📦</text>
+      <text x="671" y="250">Release.zip</text>
+
+      <!-- Row 2 -->
+      <rect x="96" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="129" y="302" width="44" height="44" rx="10" fill="#0ea5e9"/>
+      <text x="151" y="330" fill="#fff" font-size="18" font-weight="700">🌐</text>
+      <text x="151" y="366">Browser</text>
+
+      <rect x="226" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="259" y="302" width="44" height="44" rx="10" fill="#14b8a6"/>
+      <text x="281" y="330" fill="#fff" font-size="18" font-weight="700">📊</text>
+      <text x="281" y="366">Metrics.xlsx</text>
+
+      <rect x="356" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="389" y="302" width="44" height="44" rx="10" fill="#6366f1"/>
+      <text x="411" y="330" fill="#fff" font-size="18" font-weight="700">📝</text>
+      <text x="411" y="366">Notes.md</text>
+
+      <rect x="486" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="519" y="302" width="44" height="44" rx="10" fill="#22c55e"/>
+      <text x="541" y="330" fill="#fff" font-size="18" font-weight="700">⚡</text>
+      <text x="541" y="366">Terminal</text>
+
+      <rect x="616" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="649" y="302" width="44" height="44" rx="10" fill="#eab308"/>
+      <text x="671" y="330" fill="#fff" font-size="18" font-weight="700">🖼️</text>
+      <text x="671" y="366">Mockup.png</text>
+    </g>
+
+    <!-- Pin Box inside bottom -->
+    <rect x="92" y="414" width="704" height="148" rx="12" fill="#0f172a" fill-opacity="0.65" stroke="#334155" stroke-width="1"/>
+    <text x="112" y="442" fill="#93c5fd" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">📌 Pinned Project Box · Active Sprint</text>
+    <rect x="112" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="187" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">📁 Sprint_2026</text>
+    <rect x="280" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="355" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">📄 Spec_v2.docx</text>
+    <rect x="448" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="523" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">🔐 Encrypted Notes</text>
+  </g>
+
+  <!-- Right Side Floating Monitor + Calendar Widget -->
+  <g filter="url(#sh)">
+    <rect x="856" y="54" width="280" height="540" rx="18" fill="#0f172a" fill-opacity="0.82" stroke="#475569" stroke-opacity="0.45" stroke-width="1.5"/>
+    <text x="880" y="106" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="38" font-weight="700">10:24</text>
+    <text x="1002" y="106" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="16">Sun · Sunny 24°C</text>
+    <line x1="880" y1="126" x2="1112" y2="126" stroke="#334155" stroke-width="1"/>
+
+    <text x="880" y="160" fill="#93c5fd" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">CPU · Ryzen / Core</text>
+    <text x="880" y="186" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Temp: 42°C   |   Power: 33.6 W</text>
+    <rect x="880" y="198" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="198" width="98" height="8" rx="4" fill="url(#accent)"/>
+    <text x="880" y="226" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Clock: 3.9 GHz |  Fan: 816 RPM</text>
+
+    <text x="880" y="274" fill="#6ee7b7" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">GPU · Discrete Graphics</text>
+    <text x="880" y="300" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Temp: 38°C   |   Load: 4%</text>
+    <rect x="880" y="312" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="312" width="60" height="8" rx="4" fill="#10b981"/>
+
+    <text x="880" y="362" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">Memory · 14.2 / 32.0 GB</text>
+    <rect x="880" y="376" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="376" width="110" height="8" rx="4" fill="#3b82f6"/>
+
+    <text x="880" y="428" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">Network · ↓ 1.2 MB/s ↑ 240 KB/s</text>
+    <polyline points="880,520 915,498 945,512 978,468 1012,486 1045,455 1078,490 1112,472" fill="none" stroke="#3b82f6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
+
+            <div class="messy-overlay" id="messyOverlay" aria-hidden="true">
+              <div class="fake-icon" style="top:12%;left:8%">📄 Draft_v1.docx</div>
+              <div class="fake-icon" style="top:24%;left:22%">📦 Backup_old.zip</div>
+              <div class="fake-icon" style="top:16%;left:54%">🖼️ Banner_03.png</div>
+              <div class="fake-icon" style="top:42%;left:14%">⚙️ Setup.exe</div>
+              <div class="fake-icon" style="top:52%;left:48%">📁 Temp_Files</div>
+              <div class="fake-icon" style="top:68%;left:18%">📄 Notes_2025.txt</div>
+              <div class="fake-icon" style="top:72%;left:62%">📊 Budget_Q3.xlsx</div>
+              <div class="fake-icon" style="top:34%;left:72%">🖼️ Logo_final.png</div>
+              <div class="messy-badge" data-i18n="hero.messyTag">整理前：桌面图标铺满屏幕，找半天找不到</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Live Simulator -->
+  <section id="simulator" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag" data-i18n="sim.tag">在线交互模拟 · 100% 虚构脱敏数据</span>
+        <h2 data-i18n="sim.title">不用下载，直接在网页里体验核心功能</h2>
+        <p data-i18n="sim.desc">点击下方页签，亲自试试「全文内容搜索」「多剪贴板（文字/图片）连贴」以及「电脑清理过程与报表生成」。</p>
+      </div>
+
+      <div class="sim-shell">
+        <div class="sim-tabs" role="tablist">
+          <button class="sim-tab active" data-sim-tab="search" type="button" data-i18n="sim.tabSearch">🔍 搜索与全文内容</button>
+          <button class="sim-tab" data-sim-tab="clipboard" type="button" data-i18n="sim.tabClip">📋 多剪贴板（图/文）</button>
+          <button class="sim-tab" data-sim-tab="cleaner" type="button" data-i18n="sim.tabClean">🧹 清理过程与报表</button>
+        </div>
+
+        <!-- Panel 1: Search & Content Search -->
+        <div class="sim-panel active" id="sim-panel-search">
+          <div class="sim-search-bar">
+            <input id="simSearchInput" type="text" placeholder="输入关键词、拼音首字母 (wx / ht) 或文档正文词 (budget / 合同)..." />
+            <div class="sim-pills">
+              <button class="sim-pill active" data-search-mode="all" type="button" data-i18n="sim.modeAll">全部</button>
+              <button class="sim-pill" data-search-mode="file" type="button" data-i18n="sim.modeFile">搜文件</button>
+              <button class="sim-pill" data-search-mode="content" type="button" data-i18n="sim.modeContent">搜内容</button>
+              <button class="sim-pill" data-search-mode="app" type="button" data-i18n="sim.modeApp">应用与设置</button>
+            </div>
+          </div>
+          <div class="sim-quick-chips">
+            <span data-i18n="sim.tryChips">试试点击：</span>
+            <button class="chip-btn" data-query="budget" type="button">budget</button>
+            <button class="chip-btn" data-query="wx" type="button">wx (简拼)</button>
+            <button class="chip-btn" data-query="合同" type="button">合同 (正文)</button>
+            <button class="chip-btn" data-query=".pdf" type="button">PDF 文档</button>
+            <button class="chip-btn" data-query=".png" type="button">图片</button>
+            <button class="chip-btn" data-query="" type="button" data-i18n="sim.reset">显示全部</button>
+          </div>
+          <div class="sim-split">
+            <div class="sim-list" id="simSearchList"></div>
+            <div class="sim-preview" id="simSearchPreview"></div>
+          </div>
+        </div>
+
+        <!-- Panel 2: Multi-Clipboard (Text & Image) -->
+        <div class="sim-panel" id="sim-panel-clipboard">
+          <div class="sim-clip-head">
+            <div class="sim-pills">
+              <button class="sim-pill active" data-clip-filter="all" type="button" data-i18n="sim.clipAll">全部记录</button>
+              <button class="sim-pill" data-clip-filter="text" type="button" data-i18n="sim.clipText">仅文字</button>
+              <button class="sim-pill" data-clip-filter="image" type="button" data-i18n="sim.clipImg">仅图片</button>
+            </div>
+            <button id="simSeqPasteBtn" class="btn btn-primary" type="button" data-i18n="sim.seqBtn">⚡ 模拟顺序连贴到右侧表单</button>
+          </div>
+          <div class="sim-split">
+            <div class="sim-list" id="simClipList"></div>
+            <div class="sim-preview" id="simClipPreview"></div>
+          </div>
+        </div>
+
+        <!-- Panel 3: PC Cleaner Master (4 Real Sub-Tabs) -->
+        <div class="sim-panel" id="sim-panel-cleaner">
+          <div class="sim-clean-head">
+            <div class="sim-pills">
+              <button class="sim-pill active" data-clean-tab="junk" type="button" data-i18n="sim.cTabJunk">垃圾清理</button>
+              <button class="sim-pill" data-clean-tab="space" type="button" data-i18n="sim.cTabSpace">空间分析</button>
+              <button class="sim-pill" data-clean-tab="chat" type="button" data-i18n="sim.cTabChat">聊天数据迁移</button>
+              <button class="sim-pill" data-clean-tab="report" type="button" data-i18n="sim.cTabReport">清理结果报表</button>
+            </div>
+            <div class="sim-clean-actions">
+              <button id="simRunCleanBtn" class="btn btn-primary" type="button" data-i18n="sim.runClean">▶ 一键模拟扫描并清理</button>
+              <button id="simResetCleanBtn" class="btn btn-outline" type="button" data-i18n="sim.resetClean">重置</button>
+            </div>
+          </div>
+          <p class="sim-sub" id="simCleanStatus" style="margin-bottom:12px" data-i18n="sim.cleanStatusIdle">模拟环境：C:\ 可用 18.4 GB / 256.0 GB · 已勾选 5 项安全推荐清理规则</p>
+          <div class="clean-progress-wrap" id="simCleanProgressWrap" hidden>
+            <div class="clean-progress-bar"><div class="clean-progress-fill" id="simCleanProgressFill"></div></div>
+            <span id="simCleanProgressText">0%</span>
+          </div>
+          <div id="simCleanBody"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scenarios Section -->
+  <section id="scenarios" class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag" data-i18n="scenarios.tag">真实高频痛点</span>
+        <h2 data-i18n="scenarios.title">什么时候用它？每一种场景都一招直击要害</h2>
+        <p data-i18n="scenarios.desc">拒绝华而不实的功能堆砌，每一项工具都对应工作与日常电脑使用中最头疼的时刻。</p>
+      </div>
+
+      <!-- Scenario 1: Messy Desktop -->
+      <article class="scenario-row">
+        <div class="scenario-text">
+          <div class="scenario-badge badge-blue" data-i18n="s1.badge">场景 01 · 桌面凌乱不堪</div>
+          <h3 data-i18n="s1.title">原来桌面很乱？一运行瞬间就整齐了</h3>
+          <p data-i18n="s1.desc">
+            桌面上堆了几十上百个快捷方式、临时文档和压缩包？桌面助手启动后自动按「程序 / 文档 / 文件夹 / 图片 / 压缩包 / 最近 7 天」智能归类，还支持自定义置顶收纳盒与隐藏系统原生图标。
+          </p>
+          <ul class="check-list">
+            <li data-i18n="s1.p1">支持悬停或点击切换页签，窗口尺寸随内容自适应</li>
+            <li data-i18n="s1.p2">直接从资源管理器拖放文件进格子，支持批量框选与快捷打开</li>
+            <li data-i18n="s1.p3">需要安静桌面时一键隐藏或折叠，不干扰任何全屏操作</li>
+          </ul>
+        </div>
+        <div class="scenario-media">
+          <div class="media-frame">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" class="showcase-img">
+  <defs>
+    <linearGradient id="wp" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="45%" stop-color="#1e3a5f"/>
+      <stop offset="100%" stop-color="#0b132b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect class="showcase-img" fill="url(#wp)"/>
+  <circle cx="950" cy="140" r="220" fill="#3b82f6" opacity="0.14"/>
+  <circle cx="240" cy="540" r="240" fill="#10b981" opacity="0.12"/>
+
+  <!-- Main Organizer Window -->
+  <g filter="url(#sh)">
+    <rect x="64" y="54" width="760" height="540" rx="18" fill="#111827" fill-opacity="0.88" stroke="#475569" stroke-opacity="0.45" stroke-width="1.5"/>
+    <!-- Header -->
+    <text x="92" y="94" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Desktop (42)</text>
+    <text x="690" y="92" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="13">🔍 Search   ⚙ Settings</text>
+    <!-- Tabs -->
+    <rect x="92" y="114" width="94" height="30" rx="8" fill="#3b82f6"/>
+    <text x="139" y="134" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Programs</text>
+    <rect x="196" y="114" width="98" height="30" rx="8" fill="#1e293b"/>
+    <text x="245" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Documents</text>
+    <rect x="304" y="114" width="84" height="30" rx="8" fill="#1e293b"/>
+    <text x="346" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Folders</text>
+    <rect x="398" y="114" width="82" height="30" rx="8" fill="#1e293b"/>
+    <text x="439" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Images</text>
+    <rect x="490" y="114" width="90" height="30" rx="8" fill="#1e293b"/>
+    <text x="535" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Archives</text>
+    <rect x="590" y="114" width="108" height="30" rx="8" fill="#1e293b"/>
+    <text x="644" y="134" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Recent 7d</text>
+
+    <!-- Grid Items (Generic Demo Data) -->
+    <g font-family="Segoe UI, sans-serif" font-size="12" fill="#e2e8f0" text-anchor="middle">
+      <rect x="96" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="129" y="186" width="44" height="44" rx="10" fill="#3b82f6"/>
+      <text x="151" y="214" fill="#fff" font-size="18" font-weight="700">VS</text>
+      <text x="151" y="250">Code Editor</text>
+
+      <rect x="226" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="259" y="186" width="44" height="44" rx="10" fill="#10b981"/>
+      <text x="281" y="214" fill="#fff" font-size="18" font-weight="700">📄</text>
+      <text x="281" y="250">Q4_Plan.pdf</text>
+
+      <rect x="356" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="389" y="186" width="44" height="44" rx="10" fill="#f59e0b"/>
+      <text x="411" y="214" fill="#fff" font-size="18" font-weight="700">📁</text>
+      <text x="411" y="250">Work_Docs</text>
+
+      <rect x="486" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="519" y="186" width="44" height="44" rx="10" fill="#8b5cf6"/>
+      <text x="541" y="214" fill="#fff" font-size="18" font-weight="700">🎨</text>
+      <text x="541" y="250">Design_Kit</text>
+
+      <rect x="616" y="170" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="649" y="186" width="44" height="44" rx="10" fill="#ec4899"/>
+      <text x="671" y="214" fill="#fff" font-size="18" font-weight="700">📦</text>
+      <text x="671" y="250">Release.zip</text>
+
+      <!-- Row 2 -->
+      <rect x="96" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="129" y="302" width="44" height="44" rx="10" fill="#0ea5e9"/>
+      <text x="151" y="330" fill="#fff" font-size="18" font-weight="700">🌐</text>
+      <text x="151" y="366">Browser</text>
+
+      <rect x="226" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="259" y="302" width="44" height="44" rx="10" fill="#14b8a6"/>
+      <text x="281" y="330" fill="#fff" font-size="18" font-weight="700">📊</text>
+      <text x="281" y="366">Metrics.xlsx</text>
+
+      <rect x="356" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="389" y="302" width="44" height="44" rx="10" fill="#6366f1"/>
+      <text x="411" y="330" fill="#fff" font-size="18" font-weight="700">📝</text>
+      <text x="411" y="366">Notes.md</text>
+
+      <rect x="486" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="519" y="302" width="44" height="44" rx="10" fill="#22c55e"/>
+      <text x="541" y="330" fill="#fff" font-size="18" font-weight="700">⚡</text>
+      <text x="541" y="366">Terminal</text>
+
+      <rect x="616" y="286" width="110" height="96" rx="12" fill="#1e293b" fill-opacity="0.7"/>
+      <rect x="649" y="302" width="44" height="44" rx="10" fill="#eab308"/>
+      <text x="671" y="330" fill="#fff" font-size="18" font-weight="700">🖼️</text>
+      <text x="671" y="366">Mockup.png</text>
+    </g>
+
+    <!-- Pin Box inside bottom -->
+    <rect x="92" y="414" width="704" height="148" rx="12" fill="#0f172a" fill-opacity="0.65" stroke="#334155" stroke-width="1"/>
+    <text x="112" y="442" fill="#93c5fd" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">📌 Pinned Project Box · Active Sprint</text>
+    <rect x="112" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="187" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">📁 Sprint_2026</text>
+    <rect x="280" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="355" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">📄 Spec_v2.docx</text>
+    <rect x="448" y="462" width="150" height="76" rx="10" fill="#1e293b"/>
+    <text x="523" y="505" text-anchor="middle" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">🔐 Encrypted Notes</text>
+  </g>
+
+  <!-- Right Side Floating Monitor + Calendar Widget -->
+  <g filter="url(#sh)">
+    <rect x="856" y="54" width="280" height="540" rx="18" fill="#0f172a" fill-opacity="0.82" stroke="#475569" stroke-opacity="0.45" stroke-width="1.5"/>
+    <text x="880" y="106" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="38" font-weight="700">10:24</text>
+    <text x="1002" y="106" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="16">Sun · Sunny 24°C</text>
+    <line x1="880" y1="126" x2="1112" y2="126" stroke="#334155" stroke-width="1"/>
+
+    <text x="880" y="160" fill="#93c5fd" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">CPU · Ryzen / Core</text>
+    <text x="880" y="186" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Temp: 42°C   |   Power: 33.6 W</text>
+    <rect x="880" y="198" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="198" width="98" height="8" rx="4" fill="url(#accent)"/>
+    <text x="880" y="226" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Clock: 3.9 GHz |  Fan: 816 RPM</text>
+
+    <text x="880" y="274" fill="#6ee7b7" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">GPU · Discrete Graphics</text>
+    <text x="880" y="300" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">Temp: 38°C   |   Load: 4%</text>
+    <rect x="880" y="312" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="312" width="60" height="8" rx="4" fill="#10b981"/>
+
+    <text x="880" y="362" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">Memory · 14.2 / 32.0 GB</text>
+    <rect x="880" y="376" width="232" height="8" rx="4" fill="#1e293b"/>
+    <rect x="880" y="376" width="110" height="8" rx="4" fill="#3b82f6"/>
+
+    <text x="880" y="428" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">Network · ↓ 1.2 MB/s ↑ 240 KB/s</text>
+    <polyline points="880,520 915,498 945,512 978,468 1012,486 1045,455 1078,490 1112,472" fill="none" stroke="#3b82f6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
+
+            <span class="privacy-note" data-i18n="common.privacyBadge">🔒 示例演示图 · 非真实用户数据</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Scenario 2: Low Disk Space -->
+      <article class="scenario-row reverse">
+        <div class="scenario-text">
+          <div class="scenario-badge badge-green" data-i18n="s2.badge">场景 02 · C盘空间不足了</div>
+          <h3 data-i18n="s2.title">电脑清理大师 + 聊天软件一键无损搬家</h3>
+          <p data-i18n="s2.desc">
+            C盘飘红提示空间不足？内置 35+ 项系统与软件深度清理规则（WinSxS 组件、更新缓存、显卡着色器、浏览器与开发缓存），搭配全盘空间分布分析，精准揪出几 GB 的空间大户。
+          </p>
+          <ul class="check-list">
+            <li data-i18n="s2.p1">聊天数据无损迁移：支持微信、企业微信、QQ、飞书、钉钉、Telegram、Discord、WhatsApp、Slack、Teams</li>
+            <li data-i18n="s2.p2">进程锁定检测 + 完整校验 + NTFS 目录联接，迁完无需重设软件路径，聊天图片照常秒开</li>
+            <li data-i18n="s2.p3">每次清理自动生成中/英文报表，一键导出精美 .xlsx 表格与 .pdf 文档</li>
+          </ul>
+        </div>
+        <div class="scenario-media">
+          <div class="media-frame">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" >
+  <defs>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect  fill="#0f172a"/>
+  <g filter="url(#sh)">
+    <rect x="60" y="48" width="1080" height="579" rx="16" fill="#f8fafc"/>
+    <!-- Header -->
+    <text x="96" y="96" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="24" font-weight="700">PC Cleaner Master</text>
+    <rect x="340" y="72" width="116" height="34" rx="8" fill="#e2e8f0"/>
+    <text x="398" y="94" text-anchor="middle" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Junk Clean</text>
+    <rect x="468" y="72" width="132" height="34" rx="8" fill="#e2e8f0"/>
+    <text x="534" y="94" text-anchor="middle" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Space Analysis</text>
+    <rect x="612" y="72" width="136" height="34" rx="8" fill="#3b82f6"/>
+    <text x="680" y="94" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Chat Migration</text>
+    <rect x="760" y="72" width="132" height="34" rx="8" fill="#e2e8f0"/>
+    <text x="826" y="94" text-anchor="middle" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Clean Reports</text>
+
+    <!-- KPI Cards -->
+    <rect x="96" y="132" width="236" height="92" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="116" y="162" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Reclaimable Junk</text>
+    <text x="116" y="202" fill="#10b981" font-family="Segoe UI, sans-serif" font-size="28" font-weight="800">12.8 GB</text>
+
+    <rect x="352" y="132" width="236" height="92" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="372" y="162" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Chat Media Offload</text>
+    <text x="372" y="202" fill="#3b82f6" font-family="Segoe UI, sans-serif" font-size="28" font-weight="800">18.4 GB</text>
+
+    <rect x="608" y="132" width="236" height="92" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="628" y="162" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Cleanup Rules</text>
+    <text x="628" y="202" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="28" font-weight="800">35+ Rules</text>
+
+    <rect x="864" y="132" width="240" height="92" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="884" y="162" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Report Export</text>
+    <text x="884" y="202" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="24" font-weight="700">.xlsx / .pdf</text>
+
+    <!-- Drive Comparison -->
+    <rect x="96" y="244" width="1008" height="122" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="118" y="274" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">Drive C: Space Comparison (Before → After)</text>
+    <text x="118" y="308" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Before (92% Full)</text>
+    <rect x="256" y="294" width="760" height="16" rx="8" fill="#e2e8f0"/>
+    <rect x="256" y="294" width="700" height="16" rx="8" fill="#ef4444"/>
+    <text x="118" y="344" fill="#059669" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">After (+31.2 GB Free)</text>
+    <rect x="256" y="330" width="760" height="16" rx="8" fill="#e2e8f0"/>
+    <rect x="256" y="330" width="440" height="16" rx="8" fill="#3b82f6"/>
+    <rect x="696" y="330" width="260" height="16" rx="8" fill="#10b981"/>
+
+    <!-- App Migration Cards -->
+    <rect x="96" y="388" width="492" height="196" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="118" y="420" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">Supported Chat Apps (NTFS Junction)</text>
+    <text x="118" y="454" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">✓ WeChat / WeCom / QQ / Feishu / DingTalk</text>
+    <text x="118" y="484" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">✓ Telegram Desktop / Discord / WhatsApp</text>
+    <text x="118" y="514" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">✓ Slack / Microsoft Teams</text>
+    <text x="118" y="554" fill="#10b981" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Process Lock Guard + File Count Check + Auto Rollback</text>
+
+    <rect x="612" y="388" width="492" height="196" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="634" y="420" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">Deep System &amp; App Cache Cleanup</text>
+    <text x="634" y="454" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">• Windows Update &amp; WinSxS Component Cleanup</text>
+    <text x="634" y="484" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">• NVIDIA / DirectX Shader &amp; Browser Caches</text>
+    <text x="634" y="514" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">• Dev Caches (npm / pip / Cargo / Gradle)</text>
+    <rect x="634" y="534" width="240" height="34" rx="8" fill="#10b981"/>
+    <text x="754" y="556" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">One-Click Clean &amp; Export</text>
+  </g>
+</svg>
+
+            <span class="privacy-note" data-i18n="common.privacyBadge">🔒 示例演示图 · 非真实用户数据</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Scenario 3: Lost Files & Content Search -->
+      <article class="scenario-row">
+        <div class="scenario-text">
+          <div class="scenario-badge badge-purple" data-i18n="s3.badge">场景 03 · 文件找不到了 / 忘了文件名</div>
+          <h3 data-i18n="s3.title">文件名都不记得？只记得里面几个词也能秒搜出来</h3>
+          <p data-i18n="s3.desc">
+            只记得合同、方案或代码里写过某几个关键词，却完全想不起文件名和路径？双击 Ctrl 呼出极速搜索框，同时支持数十万级文件名拼音首字母搜索与文档全文内容检索。
+          </p>
+          <ul class="check-list">
+            <li data-i18n="s3.p1">支持 .docx / .pdf / .xlsx / .txt / .md / 各类代码文件内部关键词全文检索</li>
+            <li data-i18n="s3.p2">右侧即时预览文档正文、PDF 分页、图片与代码高亮，不用逐个打开软件</li>
+            <li data-i18n="s3.p3">支持中文全拼/首字母匹配（例如输入 wx 直达微信）与打开窗口快速切换</li>
+          </ul>
+        </div>
+        <div class="scenario-media">
+          <div class="media-frame">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" >
+  <defs>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect  fill="#0f172a"/>
+  <g filter="url(#sh)">
+    <rect x="70" y="56" width="1060" height="563" rx="16" fill="#ffffff"/>
+    <!-- Search bar -->
+    <rect x="100" y="84" width="760" height="46" rx="10" fill="#f1f5f9" stroke="#3b82f6" stroke-width="2"/>
+    <text x="122" y="113" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600">🔍  quarterly budget</text>
+    <rect x="880" y="88" width="90" height="36" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="925" y="111" text-anchor="middle" fill="#2563eb" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">✓ Pinyin</text>
+    <rect x="982" y="88" width="116" height="36" rx="8" fill="#3b82f6"/>
+    <text x="1040" y="111" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Preview On</text>
+
+    <!-- Tabs -->
+    <text x="108" y="160" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">All</text>
+    <text x="164" y="160" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Files</text>
+    <rect x="220" y="139" width="96" height="28" rx="8" fill="#3b82f6"/>
+    <text x="268" y="158" text-anchor="middle" fill="#fff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Content</text>
+    <text x="344" y="160" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Apps &amp; Settings</text>
+    <text x="472" y="160" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="13">Windows</text>
+
+    <!-- Left results -->
+    <rect x="100" y="184" width="520" height="398" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+    <rect x="114" y="198" width="492" height="78" rx="10" fill="#dbeafe" stroke="#93c5fd"/>
+    <text x="132" y="226" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">📄 Project_Overview_2026.docx</text>
+    <text x="132" y="250" fill="#334155" font-family="Segoe UI, sans-serif" font-size="12.5">...approved the quarterly budget allocation for engineering...</text>
+
+    <rect x="114" y="288" width="492" height="78" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="132" y="316" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">📕 Finance_Review_Q4.pdf</text>
+    <text x="132" y="340" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="12.5">...Page 4: Summary of quarterly budget targets &amp; savings...</text>
+
+    <rect x="114" y="378" width="492" height="78" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="132" y="406" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">📊 Roadmap_Metrics.xlsx</text>
+    <text x="132" y="430" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="12.5">...Sheet 2: Quarterly budget variance breakdown...</text>
+
+    <rect x="114" y="468" width="492" height="78" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="132" y="496" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">📝 Meeting_Notes_Archive.md</text>
+    <text x="132" y="520" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="12.5">...action items for quarterly budget review next Monday...</text>
+
+    <!-- Right Preview -->
+    <rect x="640" y="184" width="458" height="398" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="664" y="218" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700">Instant Document Preview</text>
+    <line x1="664" y1="234" x2="1074" y2="234" stroke="#e2e8f0"/>
+    <text x="664" y="268" fill="#334155" font-family="Segoe UI, sans-serif" font-size="13.5">1. Executive Summary</text>
+    <text x="664" y="300" fill="#475569" font-family="Segoe UI, sans-serif" font-size="13">The team finalized the</text>
+    <rect x="812" y="282" width="122" height="24" rx="4" fill="#fef08a"/>
+    <text x="818" y="299" fill="#0f172a" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">quarterly budget</text>
+    <text x="940" y="300" fill="#475569" font-family="Segoe UI, sans-serif" font-size="13">for Q1–Q4</text>
+    <text x="664" y="330" fill="#475569" font-family="Segoe UI, sans-serif" font-size="13">covering infrastructure, tooling, and testing.</text>
+    <text x="664" y="384" fill="#64748b" font-family="Segoe UI, sans-serif" font-size="12.5">Supports: .docx · .pdf · .xlsx · .txt · .md · .rs · .py</text>
+    <text x="664" y="410" fill="#3b82f6" font-family="Segoe UI, sans-serif" font-size="12.5" font-weight="600">Double-tap Ctrl anywhere · Instant Pinyin &amp; Regex</text>
+  </g>
+</svg>
+
+            <span class="privacy-note" data-i18n="common.privacyBadge">🔒 示例演示图 · 非真实用户数据</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Scenario 4: Clipboard + Screenshot + OCR -->
+      <article class="scenario-row reverse">
+        <div class="scenario-text">
+          <div class="scenario-badge badge-amber" data-i18n="s4.badge">场景 04 · 频繁复制 / 截图打码 / 提取图片文字</div>
+          <h3 data-i18n="s4.title">多剪贴板 + 多功能截图 + 本地 OCR 文字识别</h3>
+          <p data-i18n="s4.desc">
+            刚复制的链接或代码被新复制的内容覆盖了？图片里的文字无法复制？需要给别人发截图又怕泄露敏感信息？这一套组合拳直接解决。
+          </p>
+          <ul class="check-list">
+            <li data-i18n="s4.p1">多剪贴板与连贴：自动记录文本、路径与图片历史，支持检索与顺序连续粘贴填表</li>
+            <li data-i18n="s4.p2">三合一截图：区域标注截图 (Alt+Z)、智能窗口识别截图 (Ctrl+Alt+Z)、全屏截图 (Ctrl+Alt+X)</li>
+            <li data-i18n="s4.p3">内置马赛克打码保护隐私，以及离线 Windows OCR 一键识别图片中的中英文文字</li>
+          </ul>
+        </div>
+        <div class="scenario-media">
+          <div class="media-frame">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" >
+  <defs>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+  <rect  fill="#0b132b"/>
+  <!-- Left Card: Smart Screenshot + OCR -->
+  <g filter="url(#sh)">
+    <rect x="64" y="64" width="600" height="547" rx="18" fill="#1e293b" stroke="#475569" stroke-opacity="0.5"/>
+    <text x="92" y="106" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Smart Screenshot + Mosaic + Offline OCR</text>
+    <rect x="92" y="130" width="544" height="310" rx="12" fill="#0f172a" stroke="#3b82f6" stroke-width="2.5"/>
+    <!-- Annotation demo -->
+    <rect x="130" y="168" width="180" height="90" rx="8" fill="none" stroke="#ef4444" stroke-width="3"/>
+    <line x1="330" y1="220" x2="430" y2="220" stroke="#fb8c00" stroke-width="4" stroke-linecap="round"/>
+    <!-- Mosaic blocks -->
+    <rect x="446" y="176" width="20" height="20" fill="#475569"/>
+    <rect x="466" y="176" width="20" height="20" fill="#64748b"/>
+    <rect x="486" y="176" width="20" height="20" fill="#334155"/>
+    <rect x="446" y="196" width="20" height="20" fill="#64748b"/>
+    <rect x="466" y="196" width="20" height="20" fill="#334155"/>
+    <rect x="486" y="196" width="20" height="20" fill="#475569"/>
+    <text x="446" y="242" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="12">Privacy Mosaic Blur</text>
+
+    <!-- OCR Result Box -->
+    <rect x="120" y="294" width="488" height="118" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="1.5"/>
+    <text x="140" y="324" fill="#6ee7b7" font-family="Segoe UI, sans-serif" font-size="13" font-weight="700">📝 Windows OCR Text Extracted (100% Offline)</text>
+    <text x="140" y="354" fill="#e2e8f0" font-family="Segoe UI, sans-serif" font-size="13">"Invoice #2026-084 · Status: Paid · Ready to copy"</text>
+    <text x="140" y="384" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="12">Region (Alt+Z) · Window (Ctrl+Alt+Z) · Fullscreen (Ctrl+Alt+X)</text>
+
+    <!-- Floating toolbar -->
+    <rect x="132" y="466" width="464" height="44" rx="10" fill="#0f172a" stroke="#334155"/>
+    <text x="364" y="493" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, sans-serif" font-size="13">Rect · Oval · Arrow · Pen · Text · Mosaic · 📝 OCR · ✓ Save</text>
+    <text x="364" y="558" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="13">Resolution-adaptive prompts (12pt / 14pt / 16pt) with 3s–5s smooth fade</text>
+  </g>
+
+  <!-- Right Card: Multi-Clipboard -->
+  <g filter="url(#sh)">
+    <rect x="692" y="64" width="444" height="547" rx="18" fill="#1e293b" stroke="#475569" stroke-opacity="0.5"/>
+    <text x="720" y="106" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="18" font-weight="700">Multi-Clipboard &amp; Sequential Paste</text>
+    <rect x="720" y="132" width="388" height="84" rx="12" fill="#0f172a" stroke="#3b82f6"/>
+    <text x="740" y="162" fill="#93c5fd" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">#1 · Text Snippet (Just now)</text>
+    <text x="740" y="190" fill="#f1f5f9" font-family="Segoe UI, sans-serif" font-size="13">cargo build --release --workspace</text>
+
+    <rect x="720" y="232" width="388" height="84" rx="12" fill="#0f172a" stroke="#334155"/>
+    <text x="740" y="262" fill="#6ee7b7" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">#2 · Image Capture (2m ago)</text>
+    <text x="740" y="290" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">🖼️ Screenshot_1920x1080.png (Saved)</text>
+
+    <rect x="720" y="332" width="388" height="84" rx="12" fill="#0f172a" stroke="#334155"/>
+    <text x="740" y="362" fill="#fcd34d" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">#3 · Color / Config (5m ago)</text>
+    <text x="740" y="390" fill="#cbd5e1" font-family="Segoe UI, sans-serif" font-size="13">#3B82F6 · Accent Blue</text>
+
+    <rect x="720" y="446" width="388" height="128" rx="12" fill="#0f172a" stroke="#334155"/>
+    <text x="740" y="478" fill="#f8fafc" font-family="Segoe UI, sans-serif" font-size="14" font-weight="700">⚡ Sequential Paste Mode</text>
+    <text x="740" y="508" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="13">Copy multiple fields once, then press Ctrl+V</text>
+    <text x="740" y="532" fill="#94a3b8" font-family="Segoe UI, sans-serif" font-size="13">repeatedly to paste them in order automatically.</text>
+  </g>
+</svg>
+
+            <span class="privacy-note" data-i18n="common.privacyBadge">🔒 示例演示图 · 非真实用户数据</span>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Core Advantages -->
+  <section id="advantages" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag" data-i18n="adv.tag">工程架构优势</span>
+        <h2 data-i18n="adv.title">为什么用户更喜欢 Rust 重构版？</h2>
+        <p data-i18n="adv.desc">相比动辄几百 MB 的 Electron 或 .NET 套壳工具，我们用原生技术栈压榨出极致轻量与响应速度。</p>
+      </div>
+      <div class="adv-grid">
+        <div class="adv-card">
+          <div class="adv-icon">🦀</div>
+          <h3 data-i18n="adv.c1.t">纯正 Rust + Win32 + Direct2D</h3>
+          <p data-i18n="adv.c1.d">GPU 硬件加速绘制，单文件约 8.4 MB，冷启动不到 0.5 秒，常驻内存仅约 40–85 MB，老电脑也丝般顺滑。</p>
+        </div>
+        <div class="adv-card">
+          <div class="adv-icon">🌡️</div>
+          <h3 data-i18n="adv.c2.t">PawnIO 内核级硬件监控</h3>
+          <p data-i18n="adv.c2.d">内嵌仅 30 KB 签名模块即可兼容 AMD Ryzen、Intel 处理器与 Nuvoton/ITE 主板风扇，精准显示温度、功耗、转速与网速曲线。</p>
+        </div>
+        <div class="adv-card">
+          <div class="adv-icon">🛡️</div>
+          <h3 data-i18n="adv.c3.t">100% 本地运行 · 隐私零妥协</h3>
+          <p data-i18n="adv.c3.d">没有账号体系、没有广告弹窗、没有后台遥测。索引、OCR 与清理全在本地完成，诊断导出自动脱敏密码与密钥。</p>
+        </div>
+        <div class="adv-card">
+          <div class="adv-icon">🌍</div>
+          <h3 data-i18n="adv.c4.t">全链路中英文双语自适应</h3>
+          <p data-i18n="adv.c4.d">主界面、设置面板、清理大师、天气日历、导出报表乃至诊断压缩包全量支持中英文无缝切换与分辨率自适应排版。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- All-in-One Toolkit -->
+  <section id="toolkit" class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag" data-i18n="kit.tag">不止于此</span>
+        <h2 data-i18n="kit.title">全能桌面效率工具箱</h2>
+        <p data-i18n="kit.desc">把常用小工具融为一体，开机只需一个桌面助手。</p>
+      </div>
+      <div class="bento-grid">
+        <div class="bento-card">
+          <span class="bento-icon">🔐</span>
+          <h4 data-i18n="kit.k1.t">加密便条 + Windows Hello</h4>
+          <p data-i18n="kit.k1.d">采用 AES-256-GCM 加密存储敏感备忘，支持指纹 / 人脸 / PIN 一键解锁，并可隐藏至桌面之外。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">📅</span>
+          <h4 data-i18n="kit.k2.t">万年农历与县区级天气</h4>
+          <p data-i18n="kit.k2.d">内置 1900–2100 农历节气与 2025–2027 法定节假日/调休表，支持全国县区、地级市与全球城镇实时 7 天天气。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">🖼️</span>
+          <h4 data-i18n="kit.k3.t">必应每日壁纸</h4>
+          <p data-i18n="kit.k3.d">自动拉取高清壁纸并采样背景亮度，智能适配桌面文字对比度，同时支持历史壁纸清理。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">⏱️</span>
+          <h4 data-i18n="kit.k4.t">SNTP 原子钟对时</h4>
+          <p data-i18n="kit.k4.d">内置 Stratum 层级探测与内网 NTP 侦测，支持系统计划任务后台自动校时。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">☁️</span>
+          <h4 data-i18n="kit.k5.t">WebDAV 加密云同步</h4>
+          <p data-i18n="kit.k5.d">支持将配置、便条与待办安全同步至你自己的坚果云 / Nextcloud 等 WebDAV 网盘。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">🩺</span>
+          <h4 data-i18n="kit.k6.t">一键模块健康诊断</h4>
+          <p data-i18n="kit.k6.d">遇到问题一键导出脱敏诊断包，包含 9 大模块状态、硬件环境与日志摘要，定位问题只需几秒。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">🌙</span>
+          <h4 data-i18n="kit.k7.t">一键纯黑熄屏</h4>
+          <p data-i18n="kit.k7.d">支持自定义快捷键（默认 Ctrl+Alt+F12），全屏纯黑省电防窥，移动鼠标不亮屏，再按快捷键即恢复。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">📝</span>
+          <h4 data-i18n="kit.k8.t">Word / WPS 老板键</h4>
+          <p data-i18n="kit.k8.d">支持自定义快捷键（默认 Ctrl+Alt+F11），一键伪装为高仿 Office / WPS 新建文档并可真实打字。</p>
+        </div>
+        <div class="bento-card">
+          <span class="bento-icon">🌐</span>
+          <h4 data-i18n="kit.k9.t">免费文本与截图翻译</h4>
+          <p data-i18n="kit.k9.d">免 API Key、Google / MyMemory 双通道自动兜底；支持 Alt+T 快捷弹窗与区域截图工具栏「🌐 翻译」（Ctrl+T）智能中英互译。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Version Changelog -->
+  <section id="changelog" class="section section-alt">
+    <div class="container">
+      <div class="section-head">
+        <span class="section-tag" data-i18n="changelog.tag">持续迭代 · 公开透明</span>
+        <h2 data-i18n="changelog.title">版本更新日志</h2>
+        <p data-i18n="changelog.desc">首页展示最近 10 条正式版本更新记录，更早历史版本可在完整更新日志页中随时查阅。</p>
+      </div>
+      <div id="changelogList" class="changelog-list"></div>
+      <div id="changelogArchiveBar" class="changelog-archive-bar"></div>
+    </div>
+  </section>
+
+  <!-- Privacy & Download CTA -->
+  <section id="privacy" class="section">
+    <div class="container cta-box" id="download">
+      <div class="cta-content">
+        <span class="section-tag" data-i18n="cta.tag">安全 · 绿色 · 开箱即用</span>
+        <h2 data-i18n="cta.title">准备好让你的 Windows 焕然一新了吗？</h2>
+        <p data-i18n="cta.desc">
+          几乎没有任何运行门槛：只要是 Windows 10 / 11 (64位) 电脑，无需安装 .NET 或任何额外运行库，单文件双击直接运行，1080p / 2K / 4K 高分屏自动适配。所有演示均为脱敏模拟数据，绝不采集个人隐私。
+        </p>
+        <div class="cta-buttons">
+          <a href="https://dl.xxc666.com/DesktopAssistant.exe" class="btn btn-primary btn-lg" data-i18n="cta.btnDownload">⬇ 立即下载 v2.4.14 (Windows x64)</a>
+          <a href="#simulator" class="btn btn-outline btn-lg" data-i18n="cta.btn1">▶ 在线模拟体验</a>
+          <a href="guide.html" class="btn btn-outline btn-lg" data-i18n="cta.btnGuide">📖 查看图文使用说明书</a>
+        </div>
+        <div class="cta-verify" style="margin-top:18px;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.22);font-size:13px;line-height:1.65;color:#cbd5e1;">
+          <div>
+            <strong data-i18n="cta.shaLabel">SHA-256 校验码：</strong>
+            <code style="user-select:all;color:#38bdf8;word-break:break-all;">707EE79ADFAEE89680E8B074D2908BC1CBCD72E9C556BAAC934A16A769F2CC98</code>
+          </div>
+          <div style="margin-top:4px;">
+            <span data-i18n="cta.vtLabel">🛡 安全检测（69/69 全部绿灯零报毒 · Microsoft Defender / Kaspersky 全通过）：</span>
+            <a href="https://www.virustotal.com/gui/file/707ee79adfaee89680e8b074d2908bc1cbcd72e9c556baac934a16a769f2cc98" target="_blank" rel="noopener" style="color:#38bdf8;text-decoration:underline;" data-i18n="cta.vtLink">查看 VirusTotal 公开检测报告 ↗</a>
+          </div>
+          <div style="margin-top:4px;color:#94a3b8;font-size:12.5px;" data-i18n="cta.vtNote">
+            说明：程序已启用 Windows Control Flow Guard（CFG）、CET 兼容与合法 PE 校验和，Microsoft Defender、Kaspersky、Bitdefender、CrowdStrike、ESET、Avast、阿里云等全部 69 家安全引擎均为 0 报毒全绿通过，可放心下载运行。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-copy">
+        <p class="copyright-main"><strong>© 2026 PowerPanda · Made by Xichen Studio · GNU GPL-3.0</strong></p>
+        <p class="copyright-contact">
+          WeChat: powerpanda  ·  <a href="https://xxc666.com" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">https://xxc666.com</a>
+          · <span data-i18n="footer.feedbackPrefix">建议与问题反馈：发信至</span>
+          <span>szpanda<img src="assets/at.svg" alt="[at]" style="width:14px;height:14px;vertical-align:-2px;margin:0 1px;display:inline-block" />outlook.com</span>
+          <span data-i18n="footer.feedbackHint">（如运行有问题，请附上导出的诊断信息）</span>
+        </p>
+        <p class="copyright-license" data-i18n="footer.license">本软件基于 GNU GPL-3.0 开源协议发布，任何修改或衍生分发均须保持开源（Licensed under GNU GPL-3.0）。</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="changelog-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,3428 @@
+use do_core::config_location::{self, ConfigChoice, MODE_CUSTOM, MODE_PORTABLE, MODE_USER};
+use do_core::i18n::tr;
+use do_core::native::{screen_size, to_wide, try_force_foreground};
+use do_core::note_store::{self, NoteItem};
+use do_services::hello_auth::{self, HelloAvailability};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RPC_E_CHANGED_MODE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontW, DeleteObject, GetStockObject, HFONT, WHITE_BRUSH,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+    OFN_OVERWRITEPROMPT, OPENFILENAMEW,
+};
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW,
+    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, KillTimer, MessageBoxW, PeekMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
+    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
+    ES_READONLY, ES_WANTRETURN, GWL_EXSTYLE, GWLP_USERDATA, HMENU, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG,
+    PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_KEYDOWN, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_GROUP, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
+};
+
+fn active_dialog_owner() -> HWND {
+    unsafe {
+        let act = GetActiveWindow();
+        if !act.0.is_null() {
+            return act;
+        }
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == std::process::id() {
+                return fg;
+            }
+        }
+        HWND::default()
+    }
+}
+
+fn sc(v: i32) -> i32 {
+    let s = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+    ((v as f32) * s).round() as i32
+}
+
+pub fn create_ui_font(height: i32, bold: bool) -> HFONT {
+    let family = crate::d2d::global_font_family();
+    let scaled_h = ((height as f32) * crate::d2d::global_text_scale()).round().max(8.0) as i32;
+    let face = to_wide(&family);
+    unsafe {
+        CreateFontW(
+            -scaled_h,
+            0,
+            0,
+            0,
+            if bold { 700 } else { 400 },
+            0,
+            0,
+            0,
+            1, // DEFAULT_CHARSET
+            0,
+            0,
+            5, // CLEARTYPE_QUALITY
+            0,
+            PCWSTR(face.as_ptr()),
+        )
+    }
+}
+
+pub fn set_font(hwnd: HWND, font: HFONT) {
+    unsafe {
+        SendMessageW(hwnd, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+    }
+}
+
+pub fn get_edit_text(hwnd: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let got = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..got as usize])
+    }
+}
+
+pub fn set_edit_text(hwnd: HWND, text: &str) {
+    let w = to_wide(text);
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(w.as_ptr()));
+    }
+}
+
+pub fn msg_info(title: &str, text: &str) {
+    let t = to_wide(title);
+    let m = to_wide(text);
+    unsafe {
+        MessageBoxW(
+            active_dialog_owner(),
+            PCWSTR(m.as_ptr()),
+            PCWSTR(t.as_ptr()),
+            MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND,
+        );
+    }
+}
+
+pub fn msg_warn(title: &str, text: &str) {
+    let t = to_wide(title);
+    let m = to_wide(text);
+    unsafe {
+        MessageBoxW(
+            active_dialog_owner(),
+            PCWSTR(m.as_ptr()),
+            PCWSTR(t.as_ptr()),
+            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+        );
+    }
+}
+
+pub fn ask_yes_no(title: &str, text: &str) -> bool {
+    let t = to_wide(title);
+    let m = to_wide(text);
+    unsafe {
+        MessageBoxW(
+            active_dialog_owner(),
+            PCWSTR(m.as_ptr()),
+            PCWSTR(t.as_ptr()),
+            MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+// =========================================================================
+// Native File & Folder Pickers
+// =========================================================================
+
+pub fn pick_files_dialog(title: &str, multi: bool) -> Vec<PathBuf> {
+    let mut buf = vec![0u16; 32_768];
+    let filter: Vec<u16> = "所有文件 (*.*)\0*.*\0\0".encode_utf16().collect();
+    let title_w = to_wide(title);
+    let mut flags = OFN_EXPLORER | OFN_FILEMUSTEXIST;
+    if multi {
+        flags |= OFN_ALLOWMULTISELECT;
+    }
+    let owner = active_dialog_owner();
+    let _guard = TempUntopmostGuard::new(owner);
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title_w.as_ptr()),
+        Flags: flags,
+        ..Default::default()
+    };
+    unsafe {
+        if !GetOpenFileNameW(&mut ofn).as_bool() {
+            return Vec::new();
+        }
+    }
+    // Parse NUL-separated list
+    let mut parts = Vec::new();
+    let mut cur = Vec::new();
+    for &w in &buf {
+        if w == 0 {
+            if cur.is_empty() {
+                break;
+            }
+            parts.push(String::from_utf16_lossy(&cur));
+            cur.clear();
+        } else {
+            cur.push(w);
+        }
+    }
+    if parts.is_empty() {
+        Vec::new()
+    } else if parts.len() == 1 {
+        vec![PathBuf::from(&parts[0])]
+    } else {
+        let dir = PathBuf::from(&parts[0]);
+        parts[1..].iter().map(|f| dir.join(f)).collect()
+    }
+}
+
+pub fn save_file_dialog(title: &str, default_name: &str, is_jpg: bool) -> Option<PathBuf> {
+    let mut buf = vec![0u16; 1024];
+    for (i, u) in default_name.encode_utf16().take(500).enumerate() {
+        buf[i] = u;
+    }
+    let filter: Vec<u16> = if is_jpg {
+        "JPEG 图片 (*.jpg)\0*.jpg\0PNG 图片 (*.png)\0*.png\0\0"
+    } else {
+        "PNG 图片 (*.png)\0*.png\0JPEG 图片 (*.jpg)\0*.jpg\0\0"
+    }
+    .encode_utf16()
+    .collect();
+    let title_w = to_wide(title);
+    let def_ext = to_wide(if is_jpg { "jpg" } else { "png" });
+    let owner = active_dialog_owner();
+    let _guard = TempUntopmostGuard::new(owner);
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title_w.as_ptr()),
+        lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_OVERWRITEPROMPT,
+        ..Default::default()
+    };
+    unsafe {
+        if GetSaveFileNameW(&mut ofn).as_bool() {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(PathBuf::from(String::from_utf16_lossy(&buf[..end])))
+        } else {
+            None
+        }
+    }
+}
+
+struct TempUntopmostGuard {
+    hwnd: HWND,
+    was_topmost: bool,
+}
+
+impl TempUntopmostGuard {
+    fn new(hwnd: HWND) -> Self {
+        unsafe {
+            let was_topmost = !hwnd.0.is_null()
+                && ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0) != 0;
+            if was_topmost {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            Self { hwnd, was_topmost }
+        }
+    }
+}
+
+impl Drop for TempUntopmostGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if self.was_topmost && !self.hwnd.0.is_null() {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            if !self.hwnd.0.is_null() {
+                try_force_foreground(self.hwnd);
+            }
+        }
+    }
+}
+
+pub fn pick_folder_dialog(title: &str) -> Option<PathBuf> {
+    pick_folder_dialog_owned(active_dialog_owner(), title)
+}
+
+unsafe fn show_folder_dialog_on_sta(owner: HWND, title: &str) -> Option<PathBuf> {
+    let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+    let opts = dlg.GetOptions().ok()?;
+    dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+    let tw = to_wide(title);
+    let _ = dlg.SetTitle(PCWSTR(tw.as_ptr()));
+    dlg.Show(owner).ok()?;
+    let item = dlg.GetResult().ok()?;
+    let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+    let s = pwstr.to_string().ok();
+    CoTaskMemFree(Some(pwstr.0 as *const _));
+    s.map(PathBuf::from)
+}
+
+pub fn pick_folder_dialog_owned(owner: HWND, title: &str) -> Option<PathBuf> {
+    unsafe {
+        let effective_owner = if !owner.0.is_null() { owner } else { active_dialog_owner() };
+        let _guard = TempUntopmostGuard::new(effective_owner);
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if hr == RPC_E_CHANGED_MODE {
+            // Current thread is initialized as MTA (e.g. WinRT); IFileOpenDialog must run on an STA thread.
+            let title_owned = title.to_string();
+            let done = std::sync::Arc::new(AtomicBool::new(false));
+            let done_bg = done.clone();
+            if !effective_owner.0.is_null() {
+                let _ = EnableWindow(effective_owner, false);
+            }
+            let handle = std::thread::spawn(move || {
+                let hr_bg = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let res = if hr_bg.is_ok() {
+                    let r = show_folder_dialog_on_sta(HWND::default(), &title_owned);
+                    CoUninitialize();
+                    r
+                } else {
+                    None
+                };
+                done_bg.store(true, Ordering::SeqCst);
+                res
+            });
+            let mut msg = MSG::default();
+            while !done.load(Ordering::SeqCst) {
+                while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if !effective_owner.0.is_null() {
+                let _ = EnableWindow(effective_owner, true);
+            }
+            return handle.join().ok().flatten();
+        }
+        let res = show_folder_dialog_on_sta(effective_owner, title);
+        if hr == windows::Win32::Foundation::S_OK {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+// =========================================================================
+// Single-Line Prompt Dialog (Rename / Add Todo / New Box)
+// =========================================================================
+
+struct PromptState {
+    hwnd: HWND,
+    edit: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    edit_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    title: String,
+    label: String,
+    hover_btn: Option<&'static str>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    close_rc: crate::overlay_widgets::RectF,
+    ok_rc: crate::overlay_widgets::RectF,
+    cancel_rc: crate::overlay_widgets::RectF,
+    input_rc: crate::overlay_widgets::RectF,
+    result: Option<String>,
+    done: bool,
+}
+
+fn prompt_layout(
+    w: f32,
+    h: f32,
+) -> (
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+) {
+    use crate::overlay_widgets::RectF;
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    let input_rc = RectF::new(20.0, 84.0, w - 40.0, 40.0);
+    let ok_rc = RectF::new(w - 20.0 - 98.0, h - 20.0 - 34.0, 98.0, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - 84.0, ok_rc.y, 84.0, 34.0);
+    (close_rc, input_rc, ok_rc, cancel_rc)
+}
+
+pub fn prompt_input(title: &str, label: &str, initial: &str, password: bool) -> Option<String> {
+    use crate::d2d::{effective_scale, global_palette, HwndSurface};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW,
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerPromptD2DDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(prompt_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let pal = global_palette();
+        let width_dip = 460.0f32;
+        let height_dip = 206.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+        let x = (sw - w) / 2;
+        let y = (sh - h) / 2;
+
+        let edit_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(pal.panel_sub.to_colorref()));
+        let (close_rc, input_rc, ok_rc, cancel_rc) = prompt_layout(width_dip, height_dip);
+
+        let mut st = Box::new(PromptState {
+            hwnd: HWND::default(),
+            edit: HWND::default(),
+            surface: None,
+            pal,
+            edit_brush,
+            title: title.to_string(),
+            label: label.to_string(),
+            hover_btn: None,
+            dragging: None,
+            close_rc,
+            ok_rc,
+            cancel_rc,
+            input_rc,
+            result: None,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut PromptState;
+
+        let tw = to_wide(title);
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok()?;
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let sc = effective_scale(hwnd).max(0.5);
+        let real_w = ((width_dip * sc).round() as i32).min(sw - 32);
+        let real_h = ((height_dip * sc).round() as i32).min(sh - 32);
+        if real_w != w || real_h != h {
+            let rx = (sw - real_w) / 2;
+            let ry = (sh - real_h) / 2;
+            let _ = MoveWindow(hwnd, rx, ry, real_w, real_h, false);
+        }
+
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let font = create_ui_font((15.5 * sc).round() as i32, false);
+        let edit_cls = to_wide("EDIT");
+        let mut edit_style = WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+        if password {
+            edit_style |= windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_PASSWORD as u32);
+        }
+        let iw = to_wide(initial);
+        let ex = ((input_rc.x + 12.0) * sc).round() as i32;
+        let ey = ((input_rc.y + 9.0) * sc).round() as i32;
+        let ew = ((input_rc.w - 24.0) * sc).round() as i32;
+        let eh = ((input_rc.h - 18.0) * sc).round() as i32;
+        let h_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(iw.as_ptr()),
+            edit_style,
+            ex,
+            ey,
+            ew,
+            eh,
+            hwnd,
+            HMENU(101 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_edit, font);
+        if !password {
+            let cue = to_wide(tr("请输入内容…", "Type here…"));
+            // EM_SETCUEBANNER = 0x1501
+            SendMessageW(h_edit, 0x1501, WPARAM(1), LPARAM(cue.as_ptr() as isize));
+        }
+        if !initial.is_empty() {
+            // EM_SETSEL = 0x00B1
+            SendMessageW(h_edit, 0x00B1, WPARAM(0), LPARAM(-1));
+        }
+        st.edit = h_edit;
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(h_edit);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x0D {
+                st.result = Some(get_edit_text(st.edit));
+                st.done = true;
+                break;
+            }
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(st.edit_brush);
+        st.result
+    }
+}
+
+fn paint_prompt_dialog(st: &mut PromptState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(st.hwnd, &mut crc);
+    }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+
+    let (close_rc, input_rc, ok_rc, cancel_rc) = prompt_layout(w, h);
+    st.close_rc = close_rc;
+    st.input_rc = input_rc;
+    st.ok_rc = ok_rc;
+    st.cancel_rc = cancel_rc;
+
+    // Outer frame border
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+
+    // Header accent bar + title
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    p.draw_text(
+        &st.title,
+        32.0,
+        10.0,
+        w - 84.0,
+        26.0,
+        14.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Close button (×)
+    if st.hover_btn == Some("close") {
+        p.fill_rounded_rect(close_rc.x, close_rc.y, close_rc.w, close_rc.h, 7.0, pal.panel_sub);
+    }
+    p.draw_text(
+        "×",
+        close_rc.x,
+        close_rc.y - 1.0,
+        close_rc.w,
+        close_rc.h,
+        16.0,
+        FontWeight::Normal,
+        if st.hover_btn == Some("close") { pal.text } else { pal.text_sub },
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    // Subtle divider
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+
+    // Descriptive label
+    p.draw_text(
+        &st.label,
+        20.0,
+        52.0,
+        w - 40.0,
+        26.0,
+        12.5,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Rounded input box frame
+    p.fill_rounded_rect(input_rc.x, input_rc.y, input_rc.w, input_rc.h, 9.0, pal.panel_sub);
+    p.stroke_rounded_rect(
+        input_rc.x,
+        input_rc.y,
+        input_rc.w,
+        input_rc.h,
+        9.0,
+        pal.accent.with_alpha(190),
+        1.5,
+        false,
+    );
+
+    // Keyboard hint on bottom-left
+    p.draw_text(
+        tr("Enter 确认 · Esc 取消", "Enter to confirm · Esc to cancel"),
+        20.0,
+        ok_rc.y,
+        cancel_rc.x - 28.0,
+        ok_rc.h,
+        11.0,
+        FontWeight::Normal,
+        pal.text_sub.with_alpha(185),
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Cancel button
+    let cancel_bg = if st.hover_btn == Some("cancel") {
+        pal.panel_border.with_alpha(120)
+    } else {
+        pal.panel_sub
+    };
+    p.fill_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, cancel_bg);
+    p.stroke_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, pal.panel_border, 1.0, false);
+    p.draw_text(
+        tr("取消", "Cancel"),
+        cancel_rc.x,
+        cancel_rc.y,
+        cancel_rc.w,
+        cancel_rc.h,
+        12.5,
+        FontWeight::Normal,
+        pal.text,
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    // Primary OK button
+    let ok_bg = if st.hover_btn == Some("ok") {
+        pal.accent.with_alpha(230)
+    } else {
+        pal.accent
+    };
+    p.fill_rounded_rect(ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 8.0, ok_bg);
+    p.draw_text(
+        tr("确定", "OK"),
+        ok_rc.x,
+        ok_rc.y,
+        ok_rc.w,
+        ok_rc.h,
+        12.5,
+        FontWeight::SemiBold,
+        Rgba::rgb(255, 255, 255),
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+    let _ = RectF::new(0.0, 0.0, 0.0, 0.0);
+}
+
+unsafe extern "system" fn prompt_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC, PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, MoveWindow, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PromptState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_prompt_dialog(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.text.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.panel_sub.to_colorref()));
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wl + (pt.x - sx),
+                        wt + (pt.y - sy),
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
+                    return LRESULT(0);
+                }
+                let next_hover = if st.close_rc.contains(mx, my) {
+                    Some("close")
+                } else if st.ok_rc.contains(mx, my) {
+                    Some("ok")
+                } else if st.cancel_rc.contains(mx, my) {
+                    Some("cancel")
+                } else {
+                    None
+                };
+                if next_hover != st.hover_btn {
+                    st.hover_btn = next_hover;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if st.ok_rc.contains(mx, my) {
+                    st.result = Some(get_edit_text(st.edit));
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.cancel_rc.contains(mx, my) || st.close_rc.contains(mx, my) {
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.input_rc.contains(mx, my) {
+                    let _ = SetFocus(st.edit);
+                    return LRESULT(0);
+                }
+                if my < 44.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            0x02E0 /* WM_DPICHANGED */ => {
+                if lparam.0 != 0 {
+                    let suggested = *(lparam.0 as *const windows::Win32::Foundation::RECT);
+                    let nw = (suggested.right - suggested.left).max(200);
+                    let nh = (suggested.bottom - suggested.top).max(120);
+                    let _ = MoveWindow(hwnd, suggested.left, suggested.top, nw, nh, false);
+                    let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                    if let Some(ref mut surf) = st.surface {
+                        surf.resize(nw as u32, nh as u32);
+                        surf.set_dpi(96.0 * sc);
+                    }
+                    let _ = MoveWindow(
+                        st.edit,
+                        ((st.input_rc.x + 12.0) * sc).round() as i32,
+                        ((st.input_rc.y + 9.0) * sc).round() as i32,
+                        ((st.input_rc.w - 24.0) * sc).round() as i32,
+                        ((st.input_rc.h - 18.0) * sc).round() as i32,
+                        true,
+                    );
+                }
+                let _ = InvalidateRect(hwnd, None, false);
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// =========================================================================
+// Modern Direct2D System Font Picker Dialog (Search + Live Preview)
+// =========================================================================
+
+struct FontPickerState {
+    hwnd: HWND,
+    search_edit: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    edit_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    all_fonts: Vec<String>,
+    filtered: Vec<String>,
+    selected: String,
+    scroll_y: f32,
+    max_scroll: f32,
+    hover_btn: Option<&'static str>,
+    hover_idx: Option<usize>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    close_rc: crate::overlay_widgets::RectF,
+    search_rc: crate::overlay_widgets::RectF,
+    list_rc: crate::overlay_widgets::RectF,
+    preview_rc: crate::overlay_widgets::RectF,
+    reset_rc: crate::overlay_widgets::RectF,
+    cancel_rc: crate::overlay_widgets::RectF,
+    ok_rc: crate::overlay_widgets::RectF,
+    row_rects: Vec<(usize, crate::overlay_widgets::RectF)>,
+    result: Option<String>,
+    done: bool,
+}
+
+fn font_picker_layout(
+    w: f32,
+    h: f32,
+) -> (
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+) {
+    use crate::overlay_widgets::RectF;
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    let search_rc = RectF::new(20.0, 56.0, w - 40.0, 36.0);
+    let ok_rc = RectF::new(w - 20.0 - 94.0, h - 18.0 - 34.0, 94.0, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - 80.0, ok_rc.y, 80.0, 34.0);
+    let reset_rc = RectF::new(20.0, ok_rc.y, 112.0, 34.0);
+    let preview_h = 84.0f32;
+    let preview_rc = RectF::new(20.0, ok_rc.y - 14.0 - preview_h, w - 40.0, preview_h);
+    let list_y = search_rc.y + search_rc.h + 12.0;
+    let list_h = (preview_rc.y - 12.0 - list_y).max(120.0);
+    let list_rc = RectF::new(20.0, list_y, w - 40.0, list_h);
+    (close_rc, search_rc, list_rc, preview_rc, reset_rc, cancel_rc, ok_rc)
+}
+
+/// Opens a modern Direct2D searchable system font picker dialog.
+/// Returns `Some("")` if user resets to default font, `Some(family)` on OK, or `None` on Cancel.
+pub fn pick_font_dialog(current_family: &str) -> Option<String> {
+    use crate::d2d::{effective_scale, global_palette, list_installed_font_families, HwndSurface, DEFAULT_FONT_FAMILY};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW,
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerFontPickerDlg");
+        let wc = WNDCLASSW {
+            style: windows::Win32::UI::WindowsAndMessaging::CS_DBLCLKS,
+            lpfnWndProc: Some(font_picker_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let all_fonts = list_installed_font_families();
+        let cur_sel = if current_family.trim().is_empty() {
+            DEFAULT_FONT_FAMILY.to_string()
+        } else {
+            current_family.trim().to_string()
+        };
+        let pal = global_palette();
+        let width_dip = 520.0f32;
+        let height_dip = 540.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+        let x = (sw - w) / 2;
+        let y = (sh - h) / 2;
+
+        let edit_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(pal.panel_sub.to_colorref()));
+        let (close_rc, search_rc, list_rc, preview_rc, reset_rc, cancel_rc, ok_rc) =
+            font_picker_layout(width_dip, height_dip);
+
+        let initial_scroll = all_fonts
+            .iter()
+            .position(|f| f.eq_ignore_ascii_case(&cur_sel))
+            .map(|idx| ((idx as f32) * 34.0 - 80.0).max(0.0))
+            .unwrap_or(0.0);
+
+        let mut st = Box::new(FontPickerState {
+            hwnd: HWND::default(),
+            search_edit: HWND::default(),
+            surface: None,
+            pal,
+            edit_brush,
+            filtered: all_fonts.clone(),
+            all_fonts,
+            selected: cur_sel,
+            scroll_y: initial_scroll,
+            max_scroll: 0.0,
+            hover_btn: None,
+            hover_idx: None,
+            dragging: None,
+            close_rc,
+            search_rc,
+            list_rc,
+            preview_rc,
+            reset_rc,
+            cancel_rc,
+            ok_rc,
+            row_rects: Vec::new(),
+            result: None,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut FontPickerState;
+
+        let tw = to_wide(tr("选择全局字体", "Select Global Font"));
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok()?;
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let sc = effective_scale(hwnd).max(0.5);
+        let real_w = ((width_dip * sc).round() as i32).min(sw - 32);
+        let real_h = ((height_dip * sc).round() as i32).min(sh - 32);
+        if real_w != w || real_h != h {
+            let rx = (sw - real_w) / 2;
+            let ry = (sh - real_h) / 2;
+            let _ = MoveWindow(hwnd, rx, ry, real_w, real_h, false);
+        }
+
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let font = create_ui_font((14.5 * sc).round() as i32, false);
+        let edit_cls = to_wide("EDIT");
+        let ex = ((search_rc.x + 12.0) * sc).round() as i32;
+        let ey = ((search_rc.y + 8.0) * sc).round() as i32;
+        let ew = ((search_rc.w - 24.0) * sc).round() as i32;
+        let eh = ((search_rc.h - 16.0) * sc).round() as i32;
+        let h_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR::null(),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            ex,
+            ey,
+            ew,
+            eh,
+            hwnd,
+            HMENU(201 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_edit, font);
+        let cue = to_wide(tr("搜索已安装的系统字体（如 微软雅黑 / 楷体 / 思源 / Segoe）…", "Filter installed system fonts…"));
+        SendMessageW(h_edit, 0x1501, WPARAM(1), LPARAM(cue.as_ptr() as isize));
+        st.search_edit = h_edit;
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(h_edit);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN {
+                if msg.wParam.0 == 0x0D {
+                    let chosen = if st.selected.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+                        String::new()
+                    } else {
+                        st.selected.clone()
+                    };
+                    st.result = Some(chosen);
+                    st.done = true;
+                    break;
+                }
+                if msg.wParam.0 == 0x1B {
+                    st.done = true;
+                    break;
+                }
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(st.edit_brush);
+        st.result
+    }
+}
+
+fn paint_font_picker(st: &mut FontPickerState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign, DEFAULT_FONT_FAMILY};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(st.hwnd, &mut crc);
+    }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+
+    let (close_rc, search_rc, list_rc, preview_rc, reset_rc, cancel_rc, ok_rc) =
+        font_picker_layout(w, h);
+    st.close_rc = close_rc;
+    st.search_rc = search_rc;
+    st.list_rc = list_rc;
+    st.preview_rc = preview_rc;
+    st.reset_rc = reset_rc;
+    st.cancel_rc = cancel_rc;
+    st.ok_rc = ok_rc;
+
+    // Outer frame
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+
+    // Header
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    let hdr = format!(
+        "{} ({})",
+        tr("选择全局字体", "Select Global Font"),
+        st.filtered.len()
+    );
+    p.draw_text(&hdr, 32.0, 10.0, w - 88.0, 26.0, 14.5, FontWeight::SemiBold, pal.text, TextAlign::Left, true, false);
+    if st.hover_btn == Some("close") {
+        p.fill_rounded_rect(close_rc.x, close_rc.y, close_rc.w, close_rc.h, 7.0, pal.panel_sub);
+    }
+    p.draw_text("×", close_rc.x, close_rc.y - 1.0, close_rc.w, close_rc.h, 16.0, FontWeight::Normal, pal.text_sub, TextAlign::Center, true, false);
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+
+    // Search input frame
+    p.fill_rounded_rect(search_rc.x, search_rc.y, search_rc.w, search_rc.h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(search_rc.x, search_rc.y, search_rc.w, search_rc.h, 8.0, pal.accent.with_alpha(160), 1.2, false);
+
+    // Scrollable font list
+    p.fill_rounded_rect(list_rc.x, list_rc.y, list_rc.w, list_rc.h, 9.0, pal.panel_sub.with_alpha(180));
+    p.stroke_rounded_rect(list_rc.x, list_rc.y, list_rc.w, list_rc.h, 9.0, pal.panel_border, 1.0, false);
+
+    let row_h = 34.0f32;
+    let total_h = (st.filtered.len() as f32) * row_h + 8.0;
+    st.max_scroll = (total_h - list_rc.h).max(0.0);
+    st.scroll_y = st.scroll_y.clamp(0.0, st.max_scroll);
+
+    st.row_rects.clear();
+    p.push_clip(list_rc.x + 2.0, list_rc.y + 2.0, list_rc.w - 4.0, list_rc.h - 4.0);
+    if st.filtered.is_empty() {
+        p.draw_text(
+            tr("未找到匹配的字体名称", "No matching fonts found"),
+            list_rc.x,
+            list_rc.y + 24.0,
+            list_rc.w,
+            26.0,
+            12.5,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Center,
+            true,
+            false,
+        );
+    } else {
+        let first_vis = ((st.scroll_y / row_h).floor() as usize).saturating_sub(1);
+        let vis_count = ((list_rc.h / row_h).ceil() as usize) + 3;
+        let end_vis = (first_vis + vis_count).min(st.filtered.len());
+        for idx in first_vis..end_vis {
+            let fam = &st.filtered[idx];
+            let ry = list_rc.y + 4.0 + (idx as f32) * row_h - st.scroll_y;
+            let rrc = RectF::new(list_rc.x + 6.0, ry, list_rc.w - 18.0, row_h - 3.0);
+            let is_sel = fam.eq_ignore_ascii_case(&st.selected);
+            if is_sel {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(48));
+                p.stroke_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(170), 1.0, false);
+            } else if st.hover_idx == Some(idx) {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.panel_border.with_alpha(85));
+            }
+            let disp = if fam.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+                format!("{} {}", fam, tr("（默认）", "(Default)"))
+            } else {
+                fam.clone()
+            };
+            p.draw_text(
+                &disp,
+                rrc.x + 10.0,
+                rrc.y,
+                rrc.w * 0.56,
+                rrc.h,
+                12.0,
+                if is_sel { FontWeight::SemiBold } else { FontWeight::Normal },
+                if is_sel { pal.accent_text } else { pal.text },
+                TextAlign::Left,
+                true,
+                false,
+            );
+            // Sample in its own actual font family
+            p.draw_text_family(
+                fam,
+                "桌面助手 Abc 123",
+                rrc.x + rrc.w * 0.56 + 6.0,
+                rrc.y,
+                rrc.w * 0.44 - 14.0,
+                rrc.h,
+                12.5,
+                FontWeight::Normal,
+                pal.text_sub,
+                TextAlign::Right,
+                true,
+                false,
+            );
+            st.row_rects.push((idx, rrc));
+        }
+        // Subtle scrollbar thumb
+        if st.max_scroll > 0.0 {
+            let track_h = list_rc.h - 12.0;
+            let thumb_h = ((list_rc.h / total_h) * track_h).clamp(24.0, track_h);
+            let thumb_y = list_rc.y + 6.0 + (st.scroll_y / st.max_scroll) * (track_h - thumb_h);
+            p.fill_rounded_rect(list_rc.x + list_rc.w - 8.0, thumb_y, 4.0, thumb_h, 2.0, pal.panel_border);
+        }
+    }
+    p.pop_clip();
+
+    // Live preview card
+    p.fill_rounded_rect(preview_rc.x, preview_rc.y, preview_rc.w, preview_rc.h, 9.0, pal.panel_sub);
+    p.stroke_rounded_rect(preview_rc.x, preview_rc.y, preview_rc.w, preview_rc.h, 9.0, pal.panel_border, 1.0, false);
+    p.draw_text(
+        &format!("{}{}", tr("实时预览 · ", "Live Preview · "), st.selected),
+        preview_rc.x + 12.0,
+        preview_rc.y + 6.0,
+        preview_rc.w - 24.0,
+        18.0,
+        10.5,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    p.draw_text_family(
+        &st.selected,
+        "桌面助手 Desktop Assistant · 清爽高效 0123456789",
+        preview_rc.x + 12.0,
+        preview_rc.y + 26.0,
+        preview_rc.w - 24.0,
+        28.0,
+        15.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    p.draw_text_family(
+        &st.selected,
+        "The quick brown fox jumps over the lazy dog · 待办、日历与硬件监控",
+        preview_rc.x + 12.0,
+        preview_rc.y + 54.0,
+        preview_rc.w - 24.0,
+        22.0,
+        11.5,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Buttons: Reset Default / Cancel / OK
+    let reset_bg = if st.hover_btn == Some("reset") { pal.panel_border.with_alpha(120) } else { pal.panel_sub };
+    p.fill_rounded_rect(reset_rc.x, reset_rc.y, reset_rc.w, reset_rc.h, 8.0, reset_bg);
+    p.stroke_rounded_rect(reset_rc.x, reset_rc.y, reset_rc.w, reset_rc.h, 8.0, pal.panel_border, 1.0, false);
+    p.draw_text(tr("恢复默认字体", "Reset Default"), reset_rc.x, reset_rc.y, reset_rc.w, reset_rc.h, 12.0, FontWeight::Normal, pal.text, TextAlign::Center, true, false);
+
+    let cancel_bg = if st.hover_btn == Some("cancel") { pal.panel_border.with_alpha(120) } else { pal.panel_sub };
+    p.fill_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, cancel_bg);
+    p.stroke_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, pal.panel_border, 1.0, false);
+    p.draw_text(tr("取消", "Cancel"), cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 12.5, FontWeight::Normal, pal.text, TextAlign::Center, true, false);
+
+    let ok_bg = if st.hover_btn == Some("ok") { pal.accent.with_alpha(230) } else { pal.accent };
+    p.fill_rounded_rect(ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 8.0, ok_bg);
+    p.draw_text(tr("确定应用", "Apply"), ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 12.5, FontWeight::SemiBold, Rgba::rgb(255, 255, 255), TextAlign::Center, true, false);
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+unsafe extern "system" fn font_picker_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use crate::d2d::DEFAULT_FONT_FAMILY;
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC, PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FontPickerState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_font_picker(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.text.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.panel_sub.to_colorref()));
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            WM_COMMAND => {
+                // EN_CHANGE = 0x0300 on control id 201
+                let id = (wparam.0 & 0xFFFF) as u16;
+                let code = ((wparam.0 >> 16) & 0xFFFF) as u16;
+                if id == 201 && code == 0x0300 {
+                    let q = get_edit_text(st.search_edit).trim().to_lowercase();
+                    st.filtered = if q.is_empty() {
+                        st.all_fonts.clone()
+                    } else {
+                        st.all_fonts
+                            .iter()
+                            .filter(|f| f.to_lowercase().contains(&q))
+                            .cloned()
+                            .collect()
+                    };
+                    st.scroll_y = 0.0;
+                    let _ = InvalidateRect(hwnd, None, false);
+                    return LRESULT(0);
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+                st.scroll_y = (st.scroll_y - delta * 84.0).clamp(0.0, st.max_scroll);
+                let _ = InvalidateRect(hwnd, None, false);
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wl + (pt.x - sx),
+                        wt + (pt.y - sy),
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
+                    return LRESULT(0);
+                }
+                let next_btn = if st.close_rc.contains(mx, my) {
+                    Some("close")
+                } else if st.reset_rc.contains(mx, my) {
+                    Some("reset")
+                } else if st.cancel_rc.contains(mx, my) {
+                    Some("cancel")
+                } else if st.ok_rc.contains(mx, my) {
+                    Some("ok")
+                } else {
+                    None
+                };
+                let next_idx = if st.list_rc.contains(mx, my) {
+                    st.row_rects
+                        .iter()
+                        .find(|(_, rc)| rc.contains(mx, my))
+                        .map(|(i, _)| *i)
+                } else {
+                    None
+                };
+                if next_btn != st.hover_btn || next_idx != st.hover_idx {
+                    st.hover_btn = next_btn;
+                    st.hover_idx = next_idx;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if st.ok_rc.contains(mx, my) {
+                    let chosen = if st.selected.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+                        String::new()
+                    } else {
+                        st.selected.clone()
+                    };
+                    st.result = Some(chosen);
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.reset_rc.contains(mx, my) {
+                    st.result = Some(String::new());
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.cancel_rc.contains(mx, my) || st.close_rc.contains(mx, my) {
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.search_rc.contains(mx, my) {
+                    let _ = SetFocus(st.search_edit);
+                    return LRESULT(0);
+                }
+                if st.list_rc.contains(mx, my) {
+                    if let Some((idx, _)) = st.row_rects.iter().find(|(_, rc)| rc.contains(mx, my)) {
+                        if let Some(fam) = st.filtered.get(*idx).cloned() {
+                            st.selected = fam;
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                    }
+                    return LRESULT(0);
+                }
+                if my < 44.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDBLCLK => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if st.list_rc.contains(mx, my) {
+                    if let Some((idx, _)) = st.row_rects.iter().find(|(_, rc)| rc.contains(mx, my)) {
+                        if let Some(fam) = st.filtered.get(*idx).cloned() {
+                            st.result = Some(if fam.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+                                String::new()
+                            } else {
+                                fam
+                            });
+                            st.done = true;
+                        }
+                    }
+                    return LRESULT(0);
+                }
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// =========================================================================
+// OCR Success Tip Dialog with "下次不再提醒" checkbox
+// =========================================================================
+
+struct TipState {
+    chk: HWND,
+    dont_remind: bool,
+    done: bool,
+}
+
+/// Returns `true` if user checked "下次不再提醒"
+pub fn show_ocr_success_tip() -> bool {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerOcrTipDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(tip_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW).unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let (sw, sh) = screen_size();
+        let w = sc(420).min(sw - 32);
+        let h = sc(152).min(sh - 32);
+        let mut st = Box::new(TipState {
+            chk: HWND::default(),
+            dont_remind: false,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut TipState;
+        let tw = to_wide("识字完成");
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_DLGMODALFRAME,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let font = create_ui_font(sc(15), false);
+        let static_cls = to_wide("STATIC");
+        let btn_cls = to_wide("BUTTON");
+
+        let msg_w = to_wide("识别成功，已写入剪贴板，按 Ctrl+V 即可粘贴。");
+        let h_lbl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(msg_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            sc(18),
+            sc(18),
+            w - sc(40),
+            sc(26),
+            hwnd,
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_lbl, font);
+
+        let chk_w = to_wide("下次不再提醒");
+        let h_chk = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(chk_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            sc(18),
+            sc(72),
+            sc(140),
+            sc(24),
+            hwnd,
+            HMENU(102 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_chk, font);
+        st.chk = h_chk;
+
+        let ok_w = to_wide("知道了");
+        let h_ok = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(ok_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            w - sc(108),
+            sc(68),
+            sc(84),
+            sc(30),
+            hwnd,
+            HMENU(1 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_ok, font);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        try_force_foreground(hwnd);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && (msg.wParam.0 == 0x0D || msg.wParam.0 == 0x1B) {
+                st.dont_remind = SendMessageW(st.chk, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1;
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        st.dont_remind
+    }
+}
+
+unsafe extern "system" fn tip_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TipState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        if msg == WM_COMMAND && (wparam.0 & 0xFFFF) == 1 {
+            st.dont_remind = SendMessageW(st.chk, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1;
+            st.done = true;
+            return LRESULT(0);
+        }
+        if msg == WM_CLOSE {
+            st.done = true;
+            return LRESULT(0);
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+
+// =========================================================================
+// NoteEditorWindow (430x360 paper-colored sticky note editor)
+// =========================================================================
+
+#[derive(Debug, Clone)]
+pub enum NoteEditOutcome {
+    Saved(NoteItem),
+    Deleted(String),
+    Cancelled,
+}
+
+struct NoteEditorState {
+    hwnd: HWND,
+    item: NoteItem,
+    is_new: bool,
+    title_edit: HWND,
+    body_edit: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    paper_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    card_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    hover_btn: Option<&'static str>,
+    hover_color: Option<usize>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    close_rc: crate::overlay_widgets::RectF,
+    title_rc: crate::overlay_widgets::RectF,
+    body_rc: crate::overlay_widgets::RectF,
+    color_rcs: Vec<crate::overlay_widgets::RectF>,
+    del_rc: crate::overlay_widgets::RectF,
+    cancel_rc: crate::overlay_widgets::RectF,
+    save_rc: crate::overlay_widgets::RectF,
+    outcome: NoteEditOutcome,
+    done: bool,
+}
+
+fn note_editor_colors(hex: &str) -> (do_core::palette::Rgba, do_core::palette::Rgba, do_core::palette::Rgba, do_core::palette::Rgba) {
+    use do_core::palette::{self, Rgba};
+    let paper = Rgba::from_hex(hex).unwrap_or(Rgba::rgb(0xFF, 0xF3, 0xB0));
+    // Slightly richer header strip, softer bright inner card for crisp text contrast, subtle ink border
+    let header = palette::mix(paper, Rgba::rgb(0xB8, 0x98, 0x60), 0.14);
+    let card = palette::mix(paper, Rgba::rgb(255, 255, 255), 0.56);
+    let border = palette::mix(paper, Rgba::rgb(0x64, 0x54, 0x3C), 0.28);
+    (paper, header, card, border)
+}
+
+fn note_editor_layout(
+    w: f32,
+    h: f32,
+) -> (
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    Vec<crate::overlay_widgets::RectF>,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+    crate::overlay_widgets::RectF,
+) {
+    use crate::overlay_widgets::RectF;
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    let title_rc = RectF::new(20.0, 56.0, w - 40.0, 38.0);
+    let save_rc = RectF::new(w - 20.0 - 92.0, h - 18.0 - 34.0, 92.0, 34.0);
+    let cancel_rc = RectF::new(save_rc.x - 10.0 - 78.0, save_rc.y, 78.0, 34.0);
+    let del_rc = RectF::new(20.0, save_rc.y, 74.0, 34.0);
+    let color_y = save_rc.y - 36.0;
+    let mut color_rcs = Vec::with_capacity(note_store::COLORS.len());
+    let start_cx = 64.0f32;
+    for i in 0..note_store::COLORS.len() {
+        color_rcs.push(RectF::new(start_cx + (i as f32) * 32.0, color_y, 24.0, 24.0));
+    }
+    let body_y = title_rc.y + title_rc.h + 12.0;
+    let body_h = (color_y - 12.0 - body_y).max(120.0);
+    let body_rc = RectF::new(20.0, body_y, w - 40.0, body_h);
+    (close_rc, title_rc, body_rc, color_rcs, del_rc, cancel_rc, save_rc)
+}
+
+pub fn show_note_editor(note: &NoteItem) -> NoteEditOutcome {
+    use crate::d2d::{effective_scale, HwndSurface};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW,
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerNoteEditorD2D");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(note_editor_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let is_new = note.title.trim().is_empty() && note.text.trim().is_empty();
+        let width_dip = 480.0f32;
+        let height_dip = 448.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+
+        let (paper, _hdr, card, _bdr) = note_editor_colors(&note.color);
+        let paper_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(paper.to_colorref()));
+        let card_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(card.to_colorref()));
+        let (close_rc, title_rc, body_rc, color_rcs, del_rc, cancel_rc, save_rc) =
+            note_editor_layout(width_dip, height_dip);
+
+        let mut st = Box::new(NoteEditorState {
+            hwnd: HWND::default(),
+            item: note.clone(),
+            is_new,
+            title_edit: HWND::default(),
+            body_edit: HWND::default(),
+            surface: None,
+            paper_brush,
+            card_brush,
+            hover_btn: None,
+            hover_color: None,
+            dragging: None,
+            close_rc,
+            title_rc,
+            body_rc,
+            color_rcs,
+            del_rc,
+            cancel_rc,
+            save_rc,
+            outcome: NoteEditOutcome::Cancelled,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut NoteEditorState;
+
+        let tw = to_wide(if is_new {
+            tr("新建便条", "New Note")
+        } else {
+            tr("编辑便条", "Edit Note")
+        });
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        if hwnd.0.is_null() {
+            let _ = DeleteObject(paper_brush);
+            let _ = DeleteObject(card_brush);
+            return NoteEditOutcome::Cancelled;
+        }
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let sc = effective_scale(hwnd).max(0.5);
+        let real_w = ((width_dip * sc).round() as i32).min(sw - 32);
+        let real_h = ((height_dip * sc).round() as i32).min(sh - 32);
+        if real_w != w || real_h != h {
+            let _ = MoveWindow(hwnd, (sw - real_w) / 2, (sh - real_h) / 2, real_w, real_h, false);
+        }
+
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let font = create_ui_font((14.5 * sc).round() as i32, false);
+        let font_bold = create_ui_font((15.5 * sc).round() as i32, true);
+        let edit_cls = to_wide("EDIT");
+
+        let title_w = to_wide(&note.title);
+        let h_title = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            ((title_rc.x + 12.0) * sc).round() as i32,
+            ((title_rc.y + 8.0) * sc).round() as i32,
+            ((title_rc.w - 24.0) * sc).round() as i32,
+            ((title_rc.h - 16.0) * sc).round() as i32,
+            hwnd,
+            HMENU(201 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_title, font_bold);
+        let title_cue = to_wide(tr("输入标题（可选）…", "Title (optional)…"));
+        SendMessageW(h_title, 0x1501, WPARAM(1), LPARAM(title_cue.as_ptr() as isize));
+        st.title_edit = h_title;
+
+        let body_crlf = note.text.replace("\r\n", "\n").replace('\n', "\r\n");
+        let body_w = to_wide(&body_crlf);
+        let h_body = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(body_w.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_VSCROLL
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32,
+                ),
+            ((body_rc.x + 12.0) * sc).round() as i32,
+            ((body_rc.y + 10.0) * sc).round() as i32,
+            ((body_rc.w - 22.0) * sc).round() as i32,
+            ((body_rc.h - 20.0) * sc).round() as i32,
+            hwnd,
+            HMENU(202 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_body, font);
+        st.body_edit = h_body;
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(h_body);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x0D {
+                let ctrl = (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) as u16 & 0x8000) != 0;
+                if ctrl {
+                    st.item.title = get_edit_text(st.title_edit);
+                    st.item.text = get_edit_text(st.body_edit).replace("\r\n", "\n");
+                    st.outcome = NoteEditOutcome::Saved(st.item.clone());
+                    st.done = true;
+                    break;
+                }
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(font_bold);
+        let _ = DeleteObject(st.paper_brush);
+        let _ = DeleteObject(st.card_brush);
+        st.outcome
+    }
+}
+
+fn paint_note_editor(st: &mut NoteEditorState) {
+    use crate::d2d::{effective_scale, global_palette, FontWeight, Painter, TextAlign};
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(st.hwnd, &mut crc);
+    }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+
+    let (paper, header, card, border) = note_editor_colors(&st.item.color);
+    let ink = Rgba::rgb(0x28, 0x24, 0x1E);
+    let ink_sub = Rgba::rgb(0x6E, 0x62, 0x52);
+    let accent = global_palette().accent;
+
+    let Ok(rt) = surf.begin_draw(paper) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+
+    let (close_rc, title_rc, body_rc, color_rcs, del_rc, cancel_rc, save_rc) =
+        note_editor_layout(w, h);
+    st.close_rc = close_rc;
+    st.title_rc = title_rc;
+    st.body_rc = body_rc;
+    st.color_rcs = color_rcs.clone();
+    st.del_rc = del_rc;
+    st.cancel_rc = cancel_rc;
+    st.save_rc = save_rc;
+
+    // Soft top header band
+    p.fill_rounded_rect(0.0, 0.0, w, 46.0, 12.0, header);
+    p.fill_rect(0.0, 32.0, w, 14.0, header);
+    p.draw_line(0.0, 46.0, w, 46.0, border.with_alpha(120), 1.0);
+
+    // Outer frame border
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, border.with_alpha(190), 1.3, false);
+
+    // Header title + timestamp
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, accent);
+    let heading = if st.is_new {
+        tr("新建便条", "New Note")
+    } else {
+        tr("编辑便条", "Edit Note")
+    };
+    p.draw_text(heading, 32.0, 10.0, 160.0, 26.0, 14.5, FontWeight::SemiBold, ink, TextAlign::Left, true, false);
+    if !st.is_new {
+        p.draw_text(
+            &st.item.time_text(),
+            190.0,
+            10.0,
+            w - 240.0,
+            26.0,
+            11.0,
+            FontWeight::Normal,
+            ink_sub,
+            TextAlign::Right,
+            true,
+            false,
+        );
+    }
+
+    // Close button (×)
+    if st.hover_btn == Some("close") {
+        p.fill_rounded_rect(close_rc.x, close_rc.y, close_rc.w, close_rc.h, 7.0, Rgba::argb(36, 0, 0, 0));
+    }
+    p.draw_text("×", close_rc.x, close_rc.y - 1.0, close_rc.w, close_rc.h, 16.0, FontWeight::Normal, ink, TextAlign::Center, true, false);
+
+    // Title rounded card container
+    p.fill_rounded_rect(title_rc.x, title_rc.y, title_rc.w, title_rc.h, 9.0, card);
+    p.stroke_rounded_rect(title_rc.x, title_rc.y, title_rc.w, title_rc.h, 9.0, border.with_alpha(130), 1.0, false);
+
+    // Body rounded card container
+    p.fill_rounded_rect(body_rc.x, body_rc.y, body_rc.w, body_rc.h, 10.0, card);
+    p.stroke_rounded_rect(body_rc.x, body_rc.y, body_rc.w, body_rc.h, 10.0, border.with_alpha(150), 1.1, false);
+
+    // 8 circular pastel color swatches
+    let swatch_y = color_rcs.first().map(|r| r.y).unwrap_or(h - 90.0);
+    p.draw_text(tr("纸色", "Color"), 20.0, swatch_y, 40.0, 24.0, 11.5, FontWeight::SemiBold, ink_sub, TextAlign::Left, true, false);
+    for (i, &hex) in note_store::COLORS.iter().enumerate() {
+        let rc = color_rcs[i];
+        let col = Rgba::from_hex(hex).unwrap_or(paper);
+        let cx = rc.x + rc.w * 0.5;
+        let cy = rc.y + rc.h * 0.5;
+        let is_sel = st.item.color.eq_ignore_ascii_case(hex);
+        let is_hov = st.hover_color == Some(i);
+        p.fill_ellipse(cx, cy, 10.5, 10.5, col);
+        let ring_col = if is_sel {
+            ink
+        } else if is_hov {
+            accent
+        } else {
+            Rgba::argb(120, 90, 78, 62)
+        };
+        p.stroke_ellipse(cx, cy, 10.5, 10.5, ring_col, if is_sel { 2.0 } else { 1.1 });
+        if is_sel {
+            p.draw_text("✓", rc.x, rc.y, rc.w, rc.h, 11.5, FontWeight::Bold, ink, TextAlign::Center, true, false);
+        }
+    }
+
+    // Shortcut hint to the right of swatches
+    p.draw_text(
+        tr("Ctrl+Enter 保存", "Ctrl+Enter to save"),
+        324.0,
+        swatch_y,
+        w - 344.0,
+        24.0,
+        10.5,
+        FontWeight::Normal,
+        ink_sub,
+        TextAlign::Right,
+        true,
+        false,
+    );
+
+    // Delete button (soft danger pill)
+    let del_bg = if st.hover_btn == Some("delete") {
+        Rgba::argb(230, 0xDC, 0x26, 0x26)
+    } else {
+        Rgba::argb(28, 0xDC, 0x26, 0x26)
+    };
+    let del_fg = if st.hover_btn == Some("delete") {
+        Rgba::rgb(255, 255, 255)
+    } else {
+        Rgba::rgb(0xB9, 0x1C, 0x1C)
+    };
+    p.fill_rounded_rect(del_rc.x, del_rc.y, del_rc.w, del_rc.h, 8.0, del_bg);
+    p.stroke_rounded_rect(del_rc.x, del_rc.y, del_rc.w, del_rc.h, 8.0, Rgba::argb(110, 0xDC, 0x26, 0x26), 1.0, false);
+    p.draw_text(tr("销毁", "Delete"), del_rc.x, del_rc.y, del_rc.w, del_rc.h, 12.0, FontWeight::SemiBold, del_fg, TextAlign::Center, true, false);
+
+    // Cancel button
+    let cancel_bg = if st.hover_btn == Some("cancel") {
+        Rgba::argb(46, 0, 0, 0)
+    } else {
+        card
+    };
+    p.fill_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, cancel_bg);
+    p.stroke_rounded_rect(cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 8.0, border.with_alpha(170), 1.0, false);
+    p.draw_text(tr("取消", "Cancel"), cancel_rc.x, cancel_rc.y, cancel_rc.w, cancel_rc.h, 12.5, FontWeight::Normal, ink, TextAlign::Center, true, false);
+
+    // Primary Save button
+    let save_bg = if st.hover_btn == Some("save") {
+        accent.with_alpha(230)
+    } else {
+        accent
+    };
+    p.fill_rounded_rect(save_rc.x, save_rc.y, save_rc.w, save_rc.h, 8.0, save_bg);
+    p.draw_text(tr("保存", "Save"), save_rc.x, save_rc.y, save_rc.w, save_rc.h, 12.5, FontWeight::SemiBold, Rgba::rgb(255, 255, 255), TextAlign::Center, true, false);
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+unsafe extern "system" fn note_editor_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, CreateSolidBrush, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC,
+        PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, MoveWindow, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut NoteEditorState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_note_editor(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                let (_, _, card, _) = note_editor_colors(&st.item.color);
+                let ink = do_core::palette::Rgba::rgb(0x28, 0x24, 0x1E);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(ink.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(card.to_colorref()));
+                return LRESULT(st.card_brush.0 as isize);
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wl + (pt.x - sx),
+                        wt + (pt.y - sy),
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
+                    return LRESULT(0);
+                }
+                let next_btn = if st.close_rc.contains(mx, my) {
+                    Some("close")
+                } else if st.del_rc.contains(mx, my) {
+                    Some("delete")
+                } else if st.cancel_rc.contains(mx, my) {
+                    Some("cancel")
+                } else if st.save_rc.contains(mx, my) {
+                    Some("save")
+                } else {
+                    None
+                };
+                let next_col = st
+                    .color_rcs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| r.contains(mx, my))
+                    .map(|(i, _)| i);
+                if next_btn != st.hover_btn || next_col != st.hover_color {
+                    st.hover_btn = next_btn;
+                    st.hover_color = next_col;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if st.save_rc.contains(mx, my) {
+                    st.item.title = get_edit_text(st.title_edit);
+                    st.item.text = get_edit_text(st.body_edit).replace("\r\n", "\n");
+                    st.outcome = NoteEditOutcome::Saved(st.item.clone());
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.cancel_rc.contains(mx, my) || st.close_rc.contains(mx, my) {
+                    st.done = true;
+                    return LRESULT(0);
+                }
+                if st.del_rc.contains(mx, my) {
+                    if ask_yes_no(
+                        tr("销毁便条", "Delete Note"),
+                        tr("确定要永久销毁这张便条吗？此操作无法恢复。", "Permanently delete this note? This cannot be undone."),
+                    ) {
+                        st.outcome = NoteEditOutcome::Deleted(st.item.id.clone());
+                        st.done = true;
+                    }
+                    return LRESULT(0);
+                }
+                for (i, rc) in st.color_rcs.iter().enumerate() {
+                    if rc.contains(mx, my) {
+                        st.item.color = note_store::COLORS[i].to_string();
+                        let (paper, _, card, _) = note_editor_colors(&st.item.color);
+                        let _ = DeleteObject(st.paper_brush);
+                        let _ = DeleteObject(st.card_brush);
+                        st.paper_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(paper.to_colorref()));
+                        st.card_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(card.to_colorref()));
+                        let _ = InvalidateRect(hwnd, None, false);
+                        let _ = InvalidateRect(st.title_edit, None, true);
+                        let _ = InvalidateRect(st.body_edit, None, true);
+                        return LRESULT(0);
+                    }
+                }
+                if st.title_rc.contains(mx, my) {
+                    let _ = SetFocus(st.title_edit);
+                    return LRESULT(0);
+                }
+                if st.body_rc.contains(mx, my) {
+                    let _ = SetFocus(st.body_edit);
+                    return LRESULT(0);
+                }
+                if my < 46.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            0x02E0 /* WM_DPICHANGED */ => {
+                if lparam.0 != 0 {
+                    let suggested = *(lparam.0 as *const windows::Win32::Foundation::RECT);
+                    let nw = (suggested.right - suggested.left).max(260);
+                    let nh = (suggested.bottom - suggested.top).max(240);
+                    let _ = MoveWindow(hwnd, suggested.left, suggested.top, nw, nh, false);
+                    let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                    if let Some(ref mut surf) = st.surface {
+                        surf.resize(nw as u32, nh as u32);
+                        surf.set_dpi(96.0 * sc);
+                    }
+                    let _ = MoveWindow(
+                        st.title_edit,
+                        ((st.title_rc.x + 12.0) * sc).round() as i32,
+                        ((st.title_rc.y + 8.0) * sc).round() as i32,
+                        ((st.title_rc.w - 24.0) * sc).round() as i32,
+                        ((st.title_rc.h - 16.0) * sc).round() as i32,
+                        true,
+                    );
+                    let _ = MoveWindow(
+                        st.body_edit,
+                        ((st.body_rc.x + 12.0) * sc).round() as i32,
+                        ((st.body_rc.y + 10.0) * sc).round() as i32,
+                        ((st.body_rc.w - 22.0) * sc).round() as i32,
+                        ((st.body_rc.h - 20.0) * sc).round() as i32,
+                        true,
+                    );
+                }
+                let _ = InvalidateRect(hwnd, None, false);
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+
+// =========================================================================
+// NoteUnlockWindow (Non-blocking Re-entrancy Guard + Direct Windows Hello + Password Fallback)
+// =========================================================================
+
+static UNLOCK_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+pub fn unlock_notes_interactive(anchor: HWND) -> bool {
+    if note_store::is_unlocked() {
+        return true;
+    }
+    // Prevent same-thread re-entrancy deadlock (e.g. WM_LBUTTONDOWN + WM_LBUTTONDBLCLK)
+    if UNLOCK_IN_PROGRESS.swap(true, Ordering::SeqCst) {
+        unsafe {
+            let cls = to_wide("DesktopOrganizerPromptDlg");
+            if let Ok(existing) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
+                if !existing.0.is_null() {
+                    let _ = try_force_foreground(existing);
+                    return false;
+                }
+            }
+        }
+        if let Some(&cred) = hello_auth::find_cred_windows().first() {
+            let _ = try_force_foreground(cred);
+        }
+        return false;
+    }
+    struct UnlockGuard;
+    impl Drop for UnlockGuard {
+        fn drop(&mut self) {
+            UNLOCK_IN_PROGRESS.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = UnlockGuard;
+
+    // Direct Windows Hello without showing password dialog if enrolled & available
+    if note_store::allow_hello()
+        && note_store::hello_enrolled()
+        && hello_auth::check_availability(false) == HelloAvailability::Available
+    {
+        if let Ok(true) = hello_auth::verify_sync(
+            tr("解锁桌面助手便条", "Unlock Desktop Assistant Notes"),
+            anchor,
+        ) {
+            if note_store::unlock_with_windows().is_ok() {
+                return true;
+            }
+        }
+    }
+    // Password fallback dialog
+    loop {
+        let Some(pwd) = prompt_input(
+            tr("解锁便条", "Unlock Notes"),
+            tr("请输入便条密码：", "Enter note password:"),
+            "",
+            true,
+        ) else {
+            return false;
+        };
+        match note_store::unlock_with_password(&pwd) {
+            Ok(()) => return true,
+            Err(e) => {
+                msg_warn(tr("解锁失败", "Unlock Failed"), &e.to_string());
+            }
+        }
+    }
+}
+
+// =========================================================================
+// ConfigLocationWindow (Portable / User / Custom + Copy + Ask every start)
+// =========================================================================
+
+struct CfgLocState {
+    r_portable: HWND,
+    r_user: HWND,
+    r_custom: HWND,
+    e_custom: HWND,
+    chk_copy: HWND,
+    chk_ask: HWND,
+    ok: bool,
+    done: bool,
+    choice: ConfigChoice,
+    copy_existing: bool,
+}
+
+pub fn show_config_location_dialog() -> Option<(ConfigChoice, bool)> {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerCfgLocDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(cfgloc_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW).unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let cur_choice = config_location::load_choice().unwrap_or_default();
+        let (sw, sh) = screen_size();
+        let w = sc(560).min(sw - 32);
+        let h = sc(320).min(sh - 32);
+        let mut st = Box::new(CfgLocState {
+            r_portable: HWND::default(),
+            r_user: HWND::default(),
+            r_custom: HWND::default(),
+            e_custom: HWND::default(),
+            chk_copy: HWND::default(),
+            chk_ask: HWND::default(),
+            ok: false,
+            done: false,
+            choice: cur_choice.clone(),
+            copy_existing: true,
+        });
+        let st_ptr = &mut *st as *mut CfgLocState;
+
+        let tw = to_wide("选择配置与数据保存位置");
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_DLGMODALFRAME,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok()?;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let font = create_ui_font(sc(15), false);
+        let btn_cls = to_wide("BUTTON");
+        let edit_cls = to_wide("EDIT");
+
+        let p_lbl = to_wide(&format!("程序运行目录（便携）：{}", config_location::portable_dir().display()));
+        st.r_portable = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(p_lbl.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_GROUP | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            sc(18),
+            sc(18),
+            w - sc(48),
+            sc(26),
+            hwnd,
+            HMENU(401 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_portable, font);
+
+        let u_lbl = to_wide(&format!("用户目录（默认）：{}", config_location::user_dir().display()));
+        st.r_user = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(u_lbl.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            sc(18),
+            sc(52),
+            w - sc(48),
+            sc(26),
+            hwnd,
+            HMENU(402 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_user, font);
+
+        let c_lbl = to_wide("指定目录：");
+        st.r_custom = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(c_lbl.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            sc(18),
+            sc(86),
+            sc(110),
+            sc(26),
+            hwnd,
+            HMENU(403 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_custom, font);
+
+        let cw = to_wide(&cur_choice.path);
+        st.e_custom = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(cw.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            sc(36),
+            sc(118),
+            w - sc(140),
+            sc(28),
+            hwnd,
+            HMENU(404 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.e_custom, font);
+
+        let bw = to_wide("浏览…");
+        let h_br = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(bw.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            w - sc(96),
+            sc(117),
+            sc(72),
+            sc(30),
+            hwnd,
+            HMENU(405 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_br, font);
+
+        let cp_w = to_wide("把当前配置与便条复制到新位置");
+        st.chk_copy = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(cp_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            sc(18),
+            sc(164),
+            w - sc(48),
+            sc(24),
+            hwnd,
+            HMENU(406 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.chk_copy, font);
+        SendMessageW(st.chk_copy, BM_SETCHECK, WPARAM(1), LPARAM(0));
+
+        let ask_w = to_wide("每次启动都问一次");
+        st.chk_ask = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(ask_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            sc(18),
+            sc(194),
+            w - sc(48),
+            sc(24),
+            hwnd,
+            HMENU(407 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.chk_ask, font);
+        if cur_choice.ask_every_start {
+            SendMessageW(st.chk_ask, BM_SETCHECK, WPARAM(1), LPARAM(0));
+        }
+
+        // Initial radio selection
+        let sel_hwnd = match cur_choice.mode.as_str() {
+            MODE_PORTABLE => st.r_portable,
+            MODE_CUSTOM => st.r_custom,
+            _ => st.r_user,
+        };
+        SendMessageW(sel_hwnd, BM_SETCHECK, WPARAM(1), LPARAM(0));
+        let _ = EnableWindow(st.e_custom, cur_choice.mode == MODE_CUSTOM);
+
+        let ok_w = to_wide(tr("确定", "OK"));
+        let h_ok = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(ok_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            w - sc(190),
+            sc(240),
+            sc(78),
+            sc(32),
+            hwnd,
+            HMENU(1 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_ok, font);
+
+        let cc_w = to_wide(tr("取消", "Cancel"));
+        let h_cc = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(cc_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            w - sc(102),
+            sc(240),
+            sc(78),
+            sc(32),
+            hwnd,
+            HMENU(2 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_cc, font);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        try_force_foreground(hwnd);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        if st.ok {
+            Some((st.choice, st.copy_existing))
+        } else {
+            None
+        }
+    }
+}
+
+unsafe extern "system" fn cfgloc_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut CfgLocState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as u16;
+                match id {
+                    401 => {
+                        st.choice.mode = MODE_PORTABLE.to_string();
+                        let _ = EnableWindow(st.e_custom, false);
+                    }
+                    402 => {
+                        st.choice.mode = MODE_USER.to_string();
+                        let _ = EnableWindow(st.e_custom, false);
+                    }
+                    403 => {
+                        st.choice.mode = MODE_CUSTOM.to_string();
+                        let _ = EnableWindow(st.e_custom, true);
+                    }
+                    405 => {
+                        if let Some(dir) = pick_folder_dialog("选择配置数据目录") {
+                            set_edit_text(st.e_custom, &dir.to_string_lossy());
+                            SendMessageW(st.r_portable, BM_SETCHECK, WPARAM(0), LPARAM(0));
+                            SendMessageW(st.r_user, BM_SETCHECK, WPARAM(0), LPARAM(0));
+                            SendMessageW(st.r_custom, BM_SETCHECK, WPARAM(1), LPARAM(0));
+                            st.choice.mode = MODE_CUSTOM.to_string();
+                            let _ = EnableWindow(st.e_custom, true);
+                        }
+                    }
+                    1 => {
+                        st.choice.path = get_edit_text(st.e_custom).trim().to_string();
+                        st.choice.ask_every_start =
+                            SendMessageW(st.chk_ask, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1;
+                        st.copy_existing =
+                            SendMessageW(st.chk_copy, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1;
+                        let target = config_location::resolve_choice_dir(&st.choice);
+                        if let Err(err) = config_location::probe_writable(&target) {
+                            msg_warn(tr("目录不可写", "Directory Not Writable"), &err);
+                            return LRESULT(0);
+                        }
+                        st.ok = true;
+                        st.done = true;
+                    }
+                    2 => {
+                        st.done = true;
+                    }
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+
+// =========================================================================
+// QuickTranslateDialog (Free Text & Screenshot Translation)
+// =========================================================================
+
+const WM_TRANSLATE_DONE: u32 = WM_APP + 51;
+
+struct TranslateOutcome {
+    req_id: u64,
+    result: anyhow::Result<do_services::translate::TranslateResult>,
+}
+
+struct TranslateDlgState {
+    hwnd: HWND,
+    r_auto: HWND,
+    r_zh2en: HWND,
+    r_en2zh: HWND,
+    src_edit: HWND,
+    dst_edit: HWND,
+    status_lbl: HWND,
+    btn_translate: HWND,
+    mode: String,
+    req_seq: u64,
+    shared_outcome: Arc<Mutex<Option<TranslateOutcome>>>,
+    done: bool,
+}
+
+fn trigger_translate_async(st: &mut TranslateDlgState) {
+    let raw = get_edit_text(st.src_edit).replace("\r\n", "\n");
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        set_edit_text(st.dst_edit, "");
+        set_edit_text(
+            st.status_lbl,
+            tr("请输入或粘贴需要翻译的文本（Ctrl+Enter 快速翻译）", "Enter or paste text to translate (Ctrl+Enter)"),
+        );
+        return;
+    }
+
+    st.req_seq += 1;
+    let req_id = st.req_seq;
+    let mode = st.mode.clone();
+    let hwnd_raw = st.hwnd.0 as isize;
+    let slot = st.shared_outcome.clone();
+
+    set_edit_text(
+        st.status_lbl,
+        tr("正在翻译中，请稍候…", "Translating, please wait…"),
+    );
+
+    std::thread::spawn(move || {
+        let res = do_services::translate::translate_text(&trimmed, &mode);
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(TranslateOutcome { req_id, result: res });
+        }
+        unsafe {
+            let h = HWND(hwnd_raw as *mut _);
+            let _ = PostMessageW(h, WM_TRANSLATE_DONE, WPARAM(req_id as usize), LPARAM(0));
+        }
+    });
+}
+
+/// Shows a clean, non-blocking bilingual translation dialog powered by free translation services.
+/// If `initial_text` is non-empty (e.g. from Screenshot Translate), translation starts automatically.
+/// Returns the last selected mode (`"auto"` / `"zh2en"` / `"en2zh"`).
+pub fn show_translate_dialog(initial_text: &str, initial_mode: &str) -> String {
+    let norm_mode = match initial_mode {
+        "zh2en" | "en2zh" => initial_mode.to_string(),
+        _ => "auto".to_string(),
+    };
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerTranslateDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(translate_dlg_proc),
+            hInstance: hinst.into(),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                None,
+                windows::Win32::UI::WindowsAndMessaging::IDC_ARROW,
+            )
+            .unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let (sw, sh) = screen_size();
+        let w = sc(600).min(sw - 32);
+        let h = sc(480).min(sh - 48);
+
+        let mut st = Box::new(TranslateDlgState {
+            hwnd: HWND::default(),
+            r_auto: HWND::default(),
+            r_zh2en: HWND::default(),
+            r_en2zh: HWND::default(),
+            src_edit: HWND::default(),
+            dst_edit: HWND::default(),
+            status_lbl: HWND::default(),
+            btn_translate: HWND::default(),
+            mode: norm_mode.clone(),
+            req_seq: 0,
+            shared_outcome: Arc::new(Mutex::new(None)),
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut TranslateDlgState;
+
+        let title = to_wide(tr("桌面助手 · 免费快捷翻译", "Desktop Assistant · Free Quick Translate"));
+        let hwnd = match CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        ) {
+            Ok(h) => h,
+            Err(_) => return norm_mode,
+        };
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let font = create_ui_font(sc(15), false);
+        let font_sm = create_ui_font(sc(13), false);
+        let btn_cls = to_wide("BUTTON");
+        let edit_cls = to_wide("EDIT");
+        let static_cls = to_wide("STATIC");
+
+        let pad = sc(16);
+        let inner_w = w - pad * 2 - sc(12);
+
+        // Row 1: Translation direction radio buttons
+        let r_auto_lbl = to_wide(tr("智能识别 (中↔英)", "Smart Auto (ZH↔EN)"));
+        st.r_auto = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(r_auto_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_GROUP
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            pad,
+            sc(14),
+            sc(168),
+            sc(26),
+            hwnd,
+            HMENU(601 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_auto, font);
+
+        let r_z2e_lbl = to_wide(tr("中 → 英", "ZH → EN"));
+        st.r_zh2en = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(r_z2e_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            pad + sc(174),
+            sc(14),
+            sc(96),
+            sc(26),
+            hwnd,
+            HMENU(602 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_zh2en, font);
+
+        let r_e2z_lbl = to_wide(tr("英 → 中", "EN → ZH"));
+        st.r_en2zh = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(r_e2z_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTORADIOBUTTON as u32),
+            pad + sc(274),
+            sc(14),
+            sc(96),
+            sc(26),
+            hwnd,
+            HMENU(603 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.r_en2zh, font);
+
+        match st.mode.as_str() {
+            "zh2en" => {
+                SendMessageW(st.r_zh2en, BM_SETCHECK, WPARAM(1), LPARAM(0));
+            }
+            "en2zh" => {
+                SendMessageW(st.r_en2zh, BM_SETCHECK, WPARAM(1), LPARAM(0));
+            }
+            _ => {
+                SendMessageW(st.r_auto, BM_SETCHECK, WPARAM(1), LPARAM(0));
+            }
+        }
+
+        // Translate / Copy / Clear buttons on right of row 1
+        let btn_tr_lbl = to_wide(tr("翻译", "Translate"));
+        st.btn_translate = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(btn_tr_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            pad + inner_w - sc(186),
+            sc(11),
+            sc(78),
+            sc(30),
+            hwnd,
+            HMENU(610 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.btn_translate, font);
+
+        let btn_cp_lbl = to_wide(tr("复制译文", "Copy"));
+        let h_cp = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(btn_cp_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            pad + inner_w - sc(102),
+            sc(11),
+            sc(102),
+            sc(30),
+            hwnd,
+            HMENU(611 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_cp, font);
+
+        // Source label + multiline edit
+        let src_hdr = to_wide(tr("原文（Ctrl+Enter 快速翻译）", "Source Text (Ctrl+Enter to translate)"));
+        let h_src_lbl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(src_hdr.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            pad,
+            sc(50),
+            inner_w - sc(72),
+            sc(20),
+            hwnd,
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_src_lbl, font_sm);
+
+        let clr_lbl = to_wide(tr("清空", "Clear"));
+        let h_clr = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(clr_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            pad + inner_w - sc(64),
+            sc(46),
+            sc(64),
+            sc(24),
+            hwnd,
+            HMENU(612 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_clr, font_sm);
+
+        let init_norm = initial_text.replace("\r\n", "\n").replace('\n', "\r\n");
+        let init_w = to_wide(&init_norm);
+        st.src_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(init_w.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_BORDER
+                | WS_VSCROLL
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32,
+                ),
+            pad,
+            sc(74),
+            inner_w,
+            sc(146),
+            hwnd,
+            HMENU(620 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.src_edit, font);
+
+        // Result label + read-only multiline edit
+        let dst_hdr = to_wide(tr("译文结果", "Translation Result"));
+        let h_dst_lbl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(dst_hdr.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            pad,
+            sc(230),
+            inner_w,
+            sc(20),
+            hwnd,
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_dst_lbl, font_sm);
+
+        st.dst_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR::null(),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_BORDER
+                | WS_VSCROLL
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
+                ),
+            pad,
+            sc(254),
+            inner_w,
+            sc(146),
+            hwnd,
+            HMENU(621 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.dst_edit, font);
+
+        // Status line
+        let init_status = to_wide(tr(
+            "免费免 API Key · 自动智能中英互译（Google / MyMemory 双通道兜底）",
+            "Free & No API Key · Smart ZH↔EN (Google / MyMemory fallback)",
+        ));
+        st.status_lbl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(init_status.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            pad,
+            sc(410),
+            inner_w,
+            sc(24),
+            hwnd,
+            HMENU(622 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.status_lbl, font_sm);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(st.src_edit);
+
+        if !initial_text.trim().is_empty() {
+            trigger_translate_async(&mut st);
+        }
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN {
+                let vk = msg.wParam.0 as u32;
+                if vk == 0x1B {
+                    st.done = true;
+                    break;
+                }
+                if vk == 0x0D {
+                    let ctrl = (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11)
+                        as u16
+                        & 0x8000)
+                        != 0;
+                    if ctrl {
+                        trigger_translate_async(&mut st);
+                        continue;
+                    }
+                }
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let chosen_mode = st.mode.clone();
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(font_sm);
+        chosen_mode
+    }
+}
+
+unsafe extern "system" fn translate_dlg_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TranslateDlgState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as u16;
+                match id {
+                    601 => {
+                        st.mode = "auto".to_string();
+                        if !get_edit_text(st.src_edit).trim().is_empty() {
+                            trigger_translate_async(st);
+                        }
+                    }
+                    602 => {
+                        st.mode = "zh2en".to_string();
+                        if !get_edit_text(st.src_edit).trim().is_empty() {
+                            trigger_translate_async(st);
+                        }
+                    }
+                    603 => {
+                        st.mode = "en2zh".to_string();
+                        if !get_edit_text(st.src_edit).trim().is_empty() {
+                            trigger_translate_async(st);
+                        }
+                    }
+                    610 => {
+                        trigger_translate_async(st);
+                    }
+                    611 => {
+                        let out = get_edit_text(st.dst_edit).replace("\r\n", "\n");
+                        if !out.trim().is_empty() {
+                            match do_core::screenshot::copy_text_to_clipboard(&out) {
+                                Ok(()) => set_edit_text(
+                                    st.status_lbl,
+                                    tr("✓ 已复制译文到剪贴板", "✓ Translation copied to clipboard"),
+                                ),
+                                Err(e) => set_edit_text(
+                                    st.status_lbl,
+                                    &format!("{}: {}", tr("复制失败", "Copy failed"), e),
+                                ),
+                            }
+                        }
+                    }
+                    612 => {
+                        set_edit_text(st.src_edit, "");
+                        set_edit_text(st.dst_edit, "");
+                        set_edit_text(
+                            st.status_lbl,
+                            tr("已清空，请输入需要翻译的内容", "Cleared; enter text to translate"),
+                        );
+                        let _ = SetFocus(st.src_edit);
+                    }
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            WM_TRANSLATE_DONE => {
+                let outcome = st
+                    .shared_outcome
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| g.take());
+                if let Some(oc) = outcome {
+                    if oc.req_id == st.req_seq {
+                        match oc.result {
+                            Ok(res) => {
+                                let formatted = res.translated.replace("\r\n", "\n").replace('\n', "\r\n");
+                                set_edit_text(st.dst_edit, &formatted);
+                                let dir = do_services::translate::direction_label(
+                                    &res.source_lang,
+                                    &res.target_lang,
+                                );
+                                set_edit_text(
+                                    st.status_lbl,
+                                    &format!(
+                                        "{} · {} ({})",
+                                        tr("✓ 翻译完成", "✓ Done"),
+                                        dir,
+                                        res.engine
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                set_edit_text(
+                                    st.status_lbl,
+                                    &format!("⚠ {}", e),
+                                );
+                            }
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+
+// =========================================================================
+// ShutdownWarningDialog (60-second Countdown with Cancel / Snooze / Now)
+// =========================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownWarnChoice {
+    Proceed,
+    Snooze15,
+    Cancel,
+}
+
+struct ShutdownWarnState {
+    lbl: HWND,
+    action_text: String,
+    remaining: i32,
+    choice: ShutdownWarnChoice,
+    done: bool,
+}
+
+/// Displays a topmost countdown warning dialog before a scheduled shutdown/restart/sleep/hibernate.
+/// If the user does not respond before `countdown_secs` reaches 0, returns `ShutdownWarnChoice::Proceed`.
+pub fn show_shutdown_warning_dialog(action: &str, countdown_secs: i32) -> ShutdownWarnChoice {
+    let action_text = do_services::shutdown::action_label(action).to_string();
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerShutdownWarnDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(shutdown_warn_proc),
+            hInstance: hinst.into(),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                None,
+                windows::Win32::UI::WindowsAndMessaging::IDC_ARROW,
+            )
+            .unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let (sw, sh) = screen_size();
+        let w = sc(450).min(sw - 32);
+        let h = sc(200).min(sh - 48);
+
+        let mut st = Box::new(ShutdownWarnState {
+            lbl: HWND::default(),
+            action_text: action_text.clone(),
+            remaining: countdown_secs.clamp(5, 120),
+            choice: ShutdownWarnChoice::Cancel,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut ShutdownWarnState;
+
+        let title = to_wide(tr("桌面助手 · 定时关机提醒", "Desktop Assistant · Scheduled Power Action"));
+        let hwnd = match CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_DLGMODALFRAME,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        ) {
+            Ok(h) => h,
+            Err(_) => return ShutdownWarnChoice::Proceed,
+        };
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let font = create_ui_font(sc(16), false);
+        let font_bold = create_ui_font(sc(17), true);
+        let static_cls = to_wide("STATIC");
+        let btn_cls = to_wide("BUTTON");
+
+        let msg_txt = format_shutdown_warn_text(&st.action_text, st.remaining);
+        let msg_w = to_wide(&msg_txt);
+        st.lbl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(msg_w.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            sc(20),
+            sc(22),
+            w - sc(52),
+            sc(64),
+            hwnd,
+            HMENU(700 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.lbl, font_bold);
+
+        let btn_y = sc(106);
+        let btn_h = sc(34);
+        let b_cancel_lbl = to_wide(tr("取消定时", "Cancel"));
+        let h_cancel = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(b_cancel_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            sc(20),
+            btn_y,
+            sc(118),
+            btn_h,
+            hwnd,
+            HMENU(701 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_cancel, font);
+
+        let b_snooze_lbl = to_wide(tr("延后 15 分钟", "Snooze 15m"));
+        let h_snooze = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(b_snooze_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            sc(148),
+            btn_y,
+            sc(132),
+            btn_h,
+            hwnd,
+            HMENU(702 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_snooze, font);
+
+        let b_now_lbl = to_wide(tr("立即执行", "Run Now"));
+        let h_now = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(b_now_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            sc(290),
+            btn_y,
+            sc(118),
+            btn_h,
+            hwnd,
+            HMENU(703 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_now, font);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        try_force_foreground(hwnd);
+        let _ = SetTimer(hwnd, 77, 1000, None);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = KillTimer(hwnd, 77);
+        let res = st.choice;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(font_bold);
+        res
+    }
+}
+
+fn format_shutdown_warn_text(action_text: &str, rem: i32) -> String {
+    if do_core::i18n::is_en() {
+        format!(
+            "Scheduled action \"{}\" will run in {} second(s).\nPlease save your open work, or click Cancel / Snooze.",
+            action_text, rem
+        )
+    } else {
+        format!(
+            "系统将在 {} 秒后执行「{}」操作。\n请及时保存未保存的文件，或点击下方取消 / 延后。",
+            rem, action_text
+        )
+    }
+}
+
+unsafe extern "system" fn shutdown_warn_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ShutdownWarnState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_TIMER => {
+                if wparam.0 == 77 {
+                    st.remaining -= 1;
+                    if st.remaining <= 0 {
+                        st.choice = ShutdownWarnChoice::Proceed;
+                        st.done = true;
+                    } else {
+                        let txt = format_shutdown_warn_text(&st.action_text, st.remaining);
+                        set_edit_text(st.lbl, &txt);
+                    }
+                    return LRESULT(0);
+                }
+            }
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as u16;
+                match id {
+                    701 => {
+                        st.choice = ShutdownWarnChoice::Cancel;
+                        st.done = true;
+                    }
+                    702 => {
+                        st.choice = ShutdownWarnChoice::Snooze15;
+                        st.done = true;
+                    }
+                    703 => {
+                        st.choice = ShutdownWarnChoice::Proceed;
+                        st.done = true;
+                    }
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.choice = ShutdownWarnChoice::Cancel;
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+
+#[allow(dead_code)]
+fn _keep_quit() {
+    let _ = PostQuitMessage;
+    let _ = std::mem::size_of::<RefCell<()>>();
+}

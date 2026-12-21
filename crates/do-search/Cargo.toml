@@ -1,0 +1,22 @@
+[package]
+name = "do-search"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+do-core = { path = "../do-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+once_cell.workspace = true
+flate2.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
+encoding_rs.workspace = true
+regex.workspace = true
+rayon.workspace = true
+image.workspace = true
+windows.workspace = true
+windows-core.workspace = true

@@ -1,0 +1,26 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local tooling / temp / backups
+/.wrangler/
+/_backup_screenshots/
+**/__pycache__/
+*.pyc
+*.log
+*.tmp
+*.bak
+*.part
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local docs / private notes / user data
+*.docx
+data/
+modules/

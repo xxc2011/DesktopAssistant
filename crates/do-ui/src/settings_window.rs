@@ -2904,7 +2904,19 @@ fn draw_tab_general(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
         p.draw_text(lbl, sx + 20.0, ry + 6.0, sw_w - 22.0, 16.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
     }
     p.draw_text(&format!("{}{}", tr("推荐壁纸：", "Recommended wallpaper: "), t(preset.wallpaper_tip)), rx + 10.0, ry + 30.0, cw - 20.0, 20.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
-    ry += 64.0;
+    ry += 62.0;
+
+    let tip_op = tr(
+        "以下三项建议都透明，配合壁纸效果更好，不同的壁纸需配合相应的主题效果才完美。",
+        "Tip: 0% opacity looks best with wallpapers; pair each wallpaper with a matching theme.",
+    );
+    let tip_fs = if crate::d2d::measure_text(tip_op, 10.5, FontWeight::Normal, 2000.0).0 > cw {
+        9.2
+    } else {
+        10.5
+    };
+    p.draw_text(tip_op, rx, ry, cw, 18.0, tip_fs, FontWeight::Normal, pal.accent_text, TextAlign::Left, true, false);
+    ry += 22.0;
 
     let go = st.cfg.appearance.opacity;
     let to = st.cfg.todos.opacity;

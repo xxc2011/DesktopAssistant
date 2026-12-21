@@ -2,7 +2,7 @@
 
 # Desktop Assistant (Rust Edition · v2.4.14)
 
-**A lightweight, privacy-first Windows 10/11 desktop organizer, instant file & content search, screenshot OCR, hardware monitor, and PC cleaner — built purely in Rust + Win32 + Direct2D.**
+**Built purely in Rust + Win32 + Direct2D + WinRT · Single portable ~9.5 MB executable · Zero ads, zero telemetry, 100% local & privacy-first all-in-one Windows desktop suite.**
 
 [English](README.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md)
 
@@ -12,27 +12,49 @@
 
 </div>
 
+> One lightweight native app replacing a dozen daily utilities: Desktop Organizer + Everything-like Search + Screenshot OCR + Translator + Multi-Clipboard + Encrypted Sticky Notes + Hardware Monitor + Auto Clicker + PC Cleaner Master + Scheduled Power Tasks.
+
 ---
 
-## Key Features
+## Why Desktop Assistant?
 
-- **Smart Desktop Organizer & Boxes**: Automatically groups desktop icons into floating Direct2D boxes (`System`, `Programs`, `Documents`, `Folders`, `Images`, `Archives`, `Recent`, `Other`, plus custom rules & pinned boxes) with edge auto-hide, multi-monitor support, and resolution-aware 4K/2K/1080p corner anchoring.
-- **Instant Everything-like Search (`Double-Ctrl`)**:
-  - Ultra-fast NTFS USN / parallel directory indexing with Chinese Pinyin & mixed fuzzy matching.
-  - **In-Document Content Search**: Searches inside `.docx`, `.doc`, `.wps`, `.xlsx`, `.xls`, `.pptx`, `.pdf`, `.txt`, `.md`, and source code files.
-  - **Built-in Rich Preview & QuickLook Integration**: Syntax-highlighted code, image zoom, ZIP/archive inspection, and optional side-by-side **QuickLook** preview on `Space`.
-- **Multi-Mode Screenshot & Offline OCR**:
-  - Region (`Alt+Z`), Fullscreen (`Alt+Shift+F`), and Smart Window (`Alt+Shift+Z`) capture with 7 annotation tools, offline Windows WinRT OCR, and instant screenshot translation.
-- **PC Cleaner Master (On-Demand Module)**:
-  - **35+ Junk Clean Rules** across 3 risk levels (Windows caches, browsers without touching passwords/cookies, chat & dev caches).
-  - **Multi-Core Disk Space Analyzer**: Full-volume treemap/drill-down, Top 50 large files, and native Shell right-click menu.
-  - **Safe Chat Data Migration**: One-click lossless NTFS Directory Junction migration for WeChat, WeCom, QQ, Feishu/Lark, and DingTalk with automatic rollback and `.xlsx`/`.pdf` reports.
-- **Productivity & System Suite**:
-  - **AES-256-GCM Encrypted Sticky Notes** with Windows Hello (fingerprint/face/PIN) unlock.
-  - **Multi-Clipboard History** (text + PNG deduplication) with quick paste slots.
-  - **Regional Calendar, Holidays & Weather**: Supports 11 UI languages (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `es-ES`, `fr-FR`, `de-DE`, `pt-BR`, `ru-RU`, `it-IT`), configurable week start (`Auto`/`Mon`/`Sun`), regional holiday visibility, `°C`/`°F`, and global city/county weather via Open-Meteo.
-  - **Hardware Resource Monitor**: CPU (optional PawnIO driver), GPU (NVML/DXGI), RAM, and network curve.
-  - **Bing Daily Wallpaper**, **SNTP Atomic Clock Sync**, **WebDAV Encrypted Sync**, **Boss Key** (fake Word/WPS), **One-Key Screen Off**, and **Free Text/Screenshot Translation**.
+1. **Ultra-Lightweight & Zero Background Bloat**: Single portable binary (~9.5 MB) with millisecond cold start. Resource Monitor and PC Cleaner Master load **strictly on demand** and release memory immediately when closed.
+2. **Safe Desktop Takeover**: Automatically hides cluttered native Windows desktop icons (restoring them cleanly on exit) and provides a **triple-verified empty-desktop right-click menu** (Z-order + hierarchy + paired click check so third-party windows are never hijacked; toggleable in one click from desktop or tray).
+3. **Multi-Monitor & Resolution-Aware**: Remembers independent layout profiles per resolution (`4K` / `2K` / `1080p`) with smart 4-corner anchoring—so boxes, calendar, and monitor panels stay aligned after games or external display switches without overlapping the taskbar.
+4. **100% Local & Privacy-First**: All configs, notes, clipboard history, and search indexes stay on your machine. Supports custom/portable data folders and one-click cross-PC backup & restore.
+
+---
+
+## Full 16-Module Feature Overview
+
+- **🗂️ Smart Desktop Boxes & Categories**: Built-in `System` (This PC, Network, Recycle Bin, Documents, Pictures, Downloads, Control Panel), `Programs`, `Documents`, `Folders`, `Images`, `Archives`, `Recent N Days`, `Other`, plus custom wildcard rules, pinned boxes, edge auto-hide, single/double-click open toggle, and 10 frosted themes with per-panel opacity, custom font, and independent UI/icon scaling.
+- **🔍 Instant Search (`Double-Ctrl`) & In-Document Content Search**:
+  - Prioritizes **NTFS USN** ultra-fast scanning (disk-friendly on large 4TB HDDs) with Chinese Pinyin & mixed fuzzy matching.
+  - Searches inside `.docx`, `.doc`, `.wps`, `.xlsx`, `.xls`, `.pptx`, `.pdf`, `.txt`, `.md`, and source code files.
+  - Rich previewer with syntax highlighting, image wheel zoom, encrypted archive inspection, and optional side-by-side **QuickLook** preview on `Space`.
+- **🧹 PC Cleaner Master (35+ Rules + Space Analyzer + Lossless Chat Migration)**:
+  - 3-tier risk-classified cleanup (never touches browser passwords or cookies).
+  - Multi-core full-disk space analyzer, Top 50 large files, and native Windows Shell context menu.
+  - One-click **lossless NTFS Directory Junction migration** for WeChat, WeCom, QQ, Feishu/Lark, and DingTalk with automatic rollback and `.xlsx` / `.pdf` reports.
+- **📸 3-Mode Screenshot + Offline OCR + Instant Translate**:
+  - Region (`Alt+Z`), Fullscreen (`Alt+Shift+F`), and shadow-free Smart Window capture (`Alt+Shift+Z`).
+  - 7 annotation tools, offline Windows WinRT OCR, and one-click translation right inside the capture bar.
+- **🌐 Free No-Key Text & Screenshot Translation**: Google + MyMemory dual-channel fallback with no API key required; `Alt+T` quick translator with auto language detection.
+- **📋 Multi-Clipboard History**: Deduplicated text & PNG image history with sequential quick-paste hotkeys and rich preview cards.
+- **🔐 AES-256-GCM Encrypted Notes + Windows Hello**: Fingerprint / face / PIN unlock, idle auto-lock, hide-from-desktop/destroy actions, and top-bar drag while locked.
+- **📅 Perpetual Calendar, Todos & Global County-Level Weather**:
+  - 1900–2100 lunar calendar, 24 solar terms, regional holiday policy (China workday/rest badges hidden automatically for non-Chinese locales), day/week/month views, and docked todo panel.
+  - Global city & county 7-day forecast (Open-Meteo + 287-city offline table), `°C / °F` toggle, and configurable week start (`Auto` / `Monday` / `Sunday`).
+- **📊 Real-Time Hardware Monitor**: CPU (temp/power/fan via optional PawnIO driver), GPU (NVML/DXGI), RAM, and live network curves, with UAC-free silent startup via scheduled task.
+- **🖱️ Hardware-Level Auto Clicker**: Custom toggle/lock hotkeys, configurable interval, and random jitter.
+- **🕵️ Quick Actions (Word/WPS Boss Key & Pure-Black Screen Off)**:
+  - Instant Boss Key masquerading as an editable Office / WPS document.
+  - Pure-black Screen Off mode with optional **full keyboard blocker** (wakes only on your exact unlock hotkey).
+- **🖼️ Bing Daily Wallpaper & Brightness Adaptation**: Background sync of 30–60 days of Bing wallpapers with automatic desktop text contrast adaptation.
+- **⏱️ SNTP Atomic Clock Sync**: Stratum-level latency probing, LAN NTP discovery, and background scheduled sync.
+- **⏰ Scheduled Power Tasks & 🌐 Global Network Proxy**: Timed shutdown/restart/sleep/hibernate (with 60s cancel/snooze prompt); system-proxy auto-follow or custom HTTP/HTTPS/SOCKS5 applied across updater, translator, weather, and wallpaper.
+- **☁️ WebDAV Encrypted Sync & Diagnostics**: Sync configs/notes/todos to Nutstore/Nextcloud and export redacted `.zip` diagnostic packages.
+- **🌍 11 UI Languages**: `zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`, `es-ES`, `fr-FR`, `de-DE`, `pt-BR`, `ru-RU`, `it-IT`.
 
 ---
 
@@ -50,23 +72,15 @@
 
 ## Build & Run
 
-### Requirements
 - **OS**: Windows 10 / 11 (x64)
 - **Toolchain**: Rust stable (`x86_64-pc-windows-msvc`)
-
-### Build Release Binary
-
-```powershell
-cargo build --release
-```
-
-Output binary: `target\release\DesktopAssistant.exe`
-
-### Run Tests & Self-Check
 
 ```powershell
 # Run workspace unit tests
 cargo test --workspace
+
+# Build release binary (target\release\DesktopAssistant.exe)
+cargo build --release
 
 # Run smoke self-check
 .\target\release\DesktopAssistant.exe --self-check

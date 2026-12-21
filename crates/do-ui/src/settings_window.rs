@@ -183,6 +183,7 @@ struct SettingsState {
     hits: Vec<(HitControl, RectF)>,
     content_bottom_y: f32,
     active_slider: Option<(String, RectF, f64, f64)>,
+    last_slider_paint: Option<std::time::Instant>,
     dragging_win: Option<(i32, i32, i32, i32)>,
 }
 
@@ -269,6 +270,7 @@ pub fn show_settings_window(
             hits: Vec::new(),
             content_bottom_y: 0.0,
             active_slider: None,
+            last_slider_paint: None,
             dragging_win: None,
         });
         let st_ptr = &mut *st as *mut SettingsState;
@@ -302,6 +304,11 @@ pub fn show_settings_window(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        // Restore global font/text scale to the last saved (or initial) config if user cancelled
+        let committed = st.last_saved_cfg.as_ref().unwrap_or(&initial_cfg);
+        crate::d2d::set_global_font_scale(committed.appearance.font_scale as f32);
+        crate::d2d::set_global_text_scale(committed.appearance.text_scale as f32);
+
         st.win_recorder = None;
         let _ = KillTimer(hwnd, TIMER_MEM_REFRESH);
         let _ = DestroyWindow(hwnd);
@@ -484,7 +491,13 @@ unsafe extern "system" fn settings_wnd_proc(
             let x = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
             if let Some((ref id, rect, min, max)) = st.active_slider.clone() {
                 apply_slider(st, id, rect, x, min, max);
-                let _ = InvalidateRect(hwnd, None, false);
+                let due = st
+                    .last_slider_paint
+                    .map_or(true, |t| t.elapsed() >= std::time::Duration::from_millis(8));
+                if due {
+                    st.last_slider_paint = Some(std::time::Instant::now());
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
                 return LRESULT(0);
             }
             if let Some((sx, sy, wl, wt)) = st.dragging_win {
@@ -502,10 +515,26 @@ unsafe extern "system" fn settings_wnd_proc(
             }
         }
         WM_LBUTTONUP => {
-            if st.active_slider.is_some() || st.dragging_win.is_some() {
-                st.active_slider = None;
-                st.dragging_win = None;
+            let finished_slider = st.active_slider.take().map(|(id, _, _, _)| id);
+            st.last_slider_paint = None;
+            let was_dragging = st.dragging_win.take().is_some();
+            if finished_slider.is_some() || was_dragging {
                 let _ = ReleaseCapture();
+            }
+            if let Some(id) = finished_slider {
+                if id == "font_scale" {
+                    // Round to 1% cleanly on release and apply global DPI once
+                    st.cfg.appearance.font_scale = (st.cfg.appearance.font_scale * 100.0).round() / 100.0;
+                    crate::d2d::set_global_font_scale(st.cfg.appearance.font_scale as f32);
+                    if let Some(ref surf) = st.surface {
+                        surf.set_dpi(crate::d2d::effective_dpi(st.hwnd));
+                    }
+                    let _ = InvalidateRect(st.hwnd, None, false);
+                } else if id == "text_scale" {
+                    st.cfg.appearance.text_scale = (st.cfg.appearance.text_scale * 100.0).round() / 100.0;
+                    crate::d2d::set_global_text_scale(st.cfg.appearance.text_scale as f32);
+                    let _ = InvalidateRect(st.hwnd, None, false);
+                }
             }
             return LRESULT(0);
         }
@@ -527,17 +556,11 @@ fn apply_slider(st: &mut SettingsState, id: &str, rect: RectF, mx: f32, min: f64
         "note_op" => st.cfg.notes.opacity = val.round() as i32,
         "corner_r" => st.cfg.appearance.corner_radius = val.round() as i32,
         "font_scale" => {
-            let s = ((val / 100.0) * 20.0).round() / 20.0;
-            st.cfg.appearance.font_scale = s.clamp(0.8, 2.0);
-            crate::d2d::set_global_font_scale(st.cfg.appearance.font_scale as f32);
-            if let Some(ref surf) = st.surface {
-                surf.set_dpi(crate::d2d::effective_dpi(st.hwnd));
-            }
+            // Continuous sub-pixel tracking during drag; snap & apply global DPI on release.
+            st.cfg.appearance.font_scale = (val / 100.0).clamp(0.8, 2.0);
         }
         "text_scale" => {
-            let s = ((val / 100.0) * 20.0).round() / 20.0;
-            st.cfg.appearance.text_scale = s.clamp(0.8, 1.6);
-            crate::d2d::set_global_text_scale(st.cfg.appearance.text_scale as f32);
+            st.cfg.appearance.text_scale = (val / 100.0).clamp(0.8, 1.6);
         }
         "icon_scale" => {
             let s = ((val / 100.0) * 20.0).round() / 20.0;

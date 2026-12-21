@@ -2754,12 +2754,28 @@ fn show_empty_menu(st: &mut OverlayState, sx: i32, sy: i32) {
 }
 
 fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
-    let (cur_sz, is_merged, auto_size, auto_arr, locked, autohide) = {
+    let (cur_sz, is_merged, auto_size, auto_arr, locked, autohide, takeover_rc) = {
         let cfg = st.cfg.lock();
         if bid == "merged" {
-            (cfg.appearance.icon_size, true, cfg.merged.auto_size, cfg.merged.auto_arrange, cfg.merged.locked, cfg.merged.autohide)
+            (
+                cfg.appearance.icon_size,
+                true,
+                cfg.merged.auto_size,
+                cfg.merged.auto_arrange,
+                cfg.merged.locked,
+                cfg.merged.autohide,
+                cfg.general.takeover_desktop_right_click,
+            )
         } else if let Some(b) = cfg.boxes.iter().find(|b| b.id == bid) {
-            (cfg.appearance.icon_size, false, false, b.auto_arrange, b.locked, b.autohide)
+            (
+                cfg.appearance.icon_size,
+                false,
+                false,
+                b.auto_arrange,
+                b.locked,
+                b.autohide,
+                cfg.general.takeover_desktop_right_click,
+            )
         } else {
             return;
         }
@@ -2809,6 +2825,11 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
         MenuEntry::checked(2032, tr("锁定位置与尺寸", "Lock Position & Size"), locked),
         MenuEntry::checked(2033, tr("自动隐藏（缩到顶部）", "Auto-Hide (Roll to Top)"), autohide),
         MenuEntry::sep(),
+        MenuEntry::checked(
+            2042,
+            tr("接管桌面空白处右键", "Take Over Empty Desktop Right-Click"),
+            takeover_rc,
+        ),
         MenuEntry::item(2040, tr("设置…", "Settings…")),
         hide_desktop_menu_entry(2041, st.visible),
         MenuEntry::item(2099, tr("退出", "Exit")),
@@ -2970,6 +2991,7 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
             }
             2032 => handle_title_button(st, bid, TitleBtnKind::Lock),
             2033 => handle_title_button(st, bid, TitleBtnKind::Dock),
+            2042 => (st.on_action)(OverlayAction::ToggleDesktopRightClick),
             2040 => (st.on_action)(OverlayAction::OpenSettings(None)),
             2041 => (st.on_action)(OverlayAction::HideOverlay),
             2099 => (st.on_action)(OverlayAction::ExitApp),

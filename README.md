@@ -74,7 +74,9 @@ cargo test --workspace
 
 ---
 
-## License
+## Code Signing & License
+
+Free code signing provided by [SignPath.io](https://signpath.io/), using a certificate by [SignPath Foundation](https://signpath.org/).
 
 **© 2026 PowerPanda · Made by Xichen Studio** · Website: [https://xxc666.com](https://xxc666.com)
 

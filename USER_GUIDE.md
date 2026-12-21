@@ -116,6 +116,6 @@
 ---
 
 ## 版权与授权 / Copyright & License
-- **© 2026 PowerPanda · All rights reserved · Made by Xichen Studio**
+- **© 2026 PowerPanda · Made by Xichen Studio · GNU GPL-3.0**
 - **WeChat**: `powerpanda` · **Website**: `https://xxc666.com`
-- 本软件可免费用于个人学习与非商业日常使用（Free for personal learning & non-commercial daily use），未经授权禁止用于商业销售或盈利性分发。
+- 本软件基于 GNU GPL-3.0 开源协议发布（Licensed under GNU GPL-3.0），任何修改或衍生分发均须保持开源。

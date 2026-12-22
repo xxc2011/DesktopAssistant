@@ -4,18 +4,24 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 window.DA_CHANGELOG = [
   {
     version: "v2.4.14",
-    date: "2026-12-20",
+    date: "2026-12-22",
     latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.14.exe",
-    titleZh: "精简区域截图引导提示 · 优化截图弹窗键盘焦点响应",
-    titleEn: "Simplified Screenshot Prompt · Improved Keyboard Focus on Capture Overlays",
+    titleZh: "11 国界面语言与地区化日历天气 · 双击桌面切换格子 · 120Hz 丝滑缩放滑块 · 三重桌面右键防误触（开源 GPL-3.0）",
+    titleEn: "11 UI Languages & Regional Calendar/Weather · Double-Click Desktop Toggle · Smooth 120Hz Scale Slider · Triple-Verified Desktop Detection",
     itemsZh: [
-      "区域截图提示更清爽：移除易与独立「全屏截图」热键混淆的「Ctrl+A 全屏」文字提示，并同步优化引导浮条宽度。",
-      "截图快捷键响应更稳：在区域截图与智能窗口截图打开时显式补齐键盘焦点（SetFocus），避免热键呼出时 Esc / Enter 等按键偶发无响应。"
+      "11 国界面语言与地区化日历/天气：新增繁體中文、日本語、한국어、Español、Français、Deutsch、Português、Русский、Italiano 共 11 种界面语言（自动识别系统语言）；新增每周起始日（自动/周一/周日）、节假日地区策略（海外语言自动隐藏中国调休角标）、温度单位（°C/°F）与海外语言默认城市。",
+      "双击桌面切换格子 & 不易冲突快捷键：新增「双击桌面空白区域显示或隐藏所有格子」开关（设置 → 常规），显示/隐藏格子默认热键调整为极少冲突的 Ctrl+Alt+F10；桌面空白处、格子内部及系统托盘右键菜单同步加入「接管桌面空白处右键」一键开关。",
+      "三重桌面空白处防误触校验：右键与双击桌面检测升级为「窗口树归属 + Z-Order 遮挡 + 按下/抬起严格配对」三重校验，彻底解决右键文件夹窗口或第三方程序窗口时被误判为桌面空白处的问题。",
+      "设置窗与滑块手感升级：修复 4K→1080p 高缩放下设置窗底部被遮挡及「保存」按钮点不动的问题；界面缩放滑块升级为 120Hz 连续浮点跟随与松手统一生效，并在透明度滑块上方补充主题搭配单行提示。",
+      "清理引擎原生化 & 截图优化：使用原生 Win32 NTFS Directory Junction 与 EnumProcesses 替代外部命令调用；精简区域截图「Ctrl+A 全屏」冗余提示并补齐 SetFocus；项目正式以 GNU GPL-3.0 在 GitHub 开源。"
     ],
     itemsEn: [
-      "Cleaner Screenshot Prompt: Removed the \"Ctrl+A fullscreen\" text from the region screenshot banner (since dedicated fullscreen capture already has its own hotkey) and tightened banner width.",
-      "Reliable Shortcut Focus: Added explicit SetFocus when opening region and smart-window capture overlays so Esc, Enter, and editing shortcuts respond consistently."
+      "11 Tier-1 UI Languages & Regional Calendar/Weather: Added full localization dictionaries for zh-TW, ja-JP, ko-KR, es-ES, fr-FR, de-DE, pt-BR, ru-RU, and it-IT (alongside zh-CN and en-US), plus configurable week start (Auto/Mon/Sun), regional holiday visibility, °C/°F unit toggle, and localized first-run cities.",
+      "Double-Click Empty Desktop Toggle & Ctrl+Alt+F10: Added a toggle in Settings → General to show/hide all boxes by double-clicking empty desktop space, moved the default box-toggle hotkey to Ctrl+Alt+F10, and added one-click \"Take Over Empty Desktop Right-Click\" toggles across desktop, box, and tray menus.",
+      "Triple-Verified Empty-Desktop Detection: Upgraded mouse hook hit-testing with strict Explorer hierarchy, Z-order occlusion, and paired button down/up checks so third-party windows and dialogs are never misidentified as empty desktop.",
+      "Settings Viewport & Smooth 120Hz Scale Slider: Fixed 4K-to-1080p footer overlap and hit-clipping in Settings, upgraded the UI/text scale sliders to continuous 120Hz sub-pixel tracking with deferred DPI apply on release, and added a single-line wallpaper/opacity pairing tip.",
+      "Native Cleaner APIs & Screenshot Focus: Replaced cmd.exe/tasklist calls with native Win32 NTFS Junctions and EnumProcesses; simplified region screenshot prompts and enforced SetFocus; open-sourced under GNU GPL-3.0 on GitHub."
     ]
   },
   {

@@ -59,6 +59,7 @@ const WM_CTRL_TEST_SCREEN_OFF: u32 = WM_APP + 307;
 const WM_CTRL_FULLSCREEN_SHOT: u32 = WM_APP + 308;
 const WM_CTRL_OPEN_TRANSLATE: u32 = WM_APP + 309;
 const WM_CTRL_WAKE_SCREEN_OFF: u32 = WM_APP + 310;
+const WM_CTRL_TOGGLE_OVERLAY: u32 = WM_APP + 311;
 
 const TIMER_TEST_SCREEN_OFF: usize = 99;
 
@@ -198,8 +199,16 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
     let tray = TrayIcon::new(host_hwnd);
     let clipboard_hook = Some(ClipboardHook::attach(host_hwnd));
 
-    // Desktop right-click low-level hook -> posts to overlay
+    // Desktop right-click & double-click empty desktop low-level hook
     let ov_raw = overlay.hwnd().0 as isize;
+    DesktopRightClick::set_dblclick_handler(Arc::new(move || unsafe {
+        let _ = PostMessageW(
+            HWND(host_raw as *mut _),
+            WM_CTRL_TOGGLE_OVERLAY,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }));
     DesktopRightClick::start(Arc::new(move |sx, sy| unsafe {
         let _ = PostMessageW(
             HWND(ov_raw as *mut _),
@@ -615,6 +624,10 @@ unsafe extern "system" fn host_wnd_proc(
             }
             return LRESULT(0);
         }
+        WM_CTRL_TOGGLE_OVERLAY => {
+            toggle_overlay(st);
+            return LRESULT(0);
+        }
         WM_CTRL_OPEN_TRANSLATE => {
             let mode_override = match wparam.0 {
                 1 => Some("zh2en"),
@@ -720,6 +733,7 @@ fn apply_runtime_settings(st: &mut ControllerState) {
     st.tray.set_visible(cfg.general.show_tray_icon, &tip);
 
     DesktopRightClick::set_enabled(cfg.general.takeover_desktop_right_click);
+    DesktopRightClick::set_dblclick_enabled(cfg.general.double_click_desktop_toggle);
     if !cfg.general.takeover_desktop_right_click {
         native::ensure_defview_visible();
     }

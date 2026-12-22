@@ -67,9 +67,7 @@ cargo build --release
 
 ---
 
-## 代码签名与开源协议
-
-Free code signing provided by [SignPath.io](https://signpath.io/), using a certificate by [SignPath Foundation](https://signpath.org/).（免费代码签名由 SignPath.io 提供，使用 SignPath Foundation 颁发的证书。）
+## 开源协议
 
 **© 2026 PowerPanda · Made by Xichen Studio** · 官网：[https://xxc666.com](https://xxc666.com) · WeChat: `powerpanda`
 

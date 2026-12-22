@@ -32,8 +32,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetLastInputInfo, IsWindowEnabled, ReleaseCapture, SendInput, SetFocus, INPUT,
-    INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, LASTINPUTINFO, VIRTUAL_KEY,
+    GetDoubleClickTime, GetKeyState, GetLastInputInfo, IsWindowEnabled, ReleaseCapture, SendInput,
+    SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, LASTINPUTINFO,
+    VIRTUAL_KEY,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
@@ -57,12 +58,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, TrackPopupMenuEx, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint,
     ASFW_ANY, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV, HHOOK,
     HMENU, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MSLLHOOKSTRUCT, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
-    SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_CANCELMODE, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM,
-    WM_MENUCHAR, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_CAPTION, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MSLLHOOKSTRUCT, SM_CXDOUBLECLK, SM_CXSCREEN,
+    SM_CXVIRTUALSCREEN, SM_CYDOUBLECLK, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_CANCELMODE, WM_DRAWITEM,
+    WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_MEASUREITEM, WM_MENUCHAR, WM_QUIT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub fn to_wide(s: &str) -> Vec<u16> {
@@ -1093,11 +1095,16 @@ pub fn read_raw_wheel_delta(lparam: LPARAM) -> Option<i16> {
 // =========================================================================
 
 type DesktopRClickCb = Arc<dyn Fn(i32, i32) + Send + Sync>;
+type DesktopDblClickCb = Arc<dyn Fn() + Send + Sync>;
 
 static RCLICK_CB: Lazy<Mutex<Option<DesktopRClickCb>>> = Lazy::new(|| Mutex::new(None));
 static RCLICK_ENABLED: AtomicBool = AtomicBool::new(false);
 static RCLICK_DOWN_SWALLOWED: AtomicBool = AtomicBool::new(false);
 static RCLICK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+
+static DBLCLICK_CB: Lazy<Mutex<Option<DesktopDblClickCb>>> = Lazy::new(|| Mutex::new(None));
+static DBLCLICK_ENABLED: AtomicBool = AtomicBool::new(false);
+static LAST_DESKTOP_LCLICK: Lazy<Mutex<Option<(Instant, i32, i32)>>> = Lazy::new(|| Mutex::new(None));
 
 pub struct DesktopRightClick;
 
@@ -1135,8 +1142,20 @@ impl DesktopRightClick {
         }
     }
 
+    pub fn set_dblclick_handler(cb: DesktopDblClickCb) {
+        *DBLCLICK_CB.lock() = Some(cb);
+    }
+
+    pub fn set_dblclick_enabled(enabled: bool) {
+        DBLCLICK_ENABLED.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            *LAST_DESKTOP_LCLICK.lock() = None;
+        }
+    }
+
     pub fn stop() {
         RCLICK_ENABLED.store(false, Ordering::SeqCst);
+        DBLCLICK_ENABLED.store(false, Ordering::SeqCst);
         let tid = RCLICK_THREAD_ID.load(Ordering::SeqCst);
         if tid != 0 {
             unsafe {
@@ -1413,9 +1432,36 @@ unsafe fn is_point_on_empty_desktop(pt: POINT) -> bool {
 }
 
 unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && RCLICK_ENABLED.load(Ordering::Relaxed) {
+    if code >= 0 {
         let msg = wparam.0 as u32;
-        if msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP {
+        if msg == WM_LBUTTONDOWN && DBLCLICK_ENABLED.load(Ordering::Relaxed) {
+            let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+            // Ignore injected clicks (e.g. AutoClicker) and strictly verify empty desktop
+            if (ms.flags & 0x01) == 0 && is_point_on_empty_desktop(ms.pt) {
+                let now = Instant::now();
+                let dbl_ms = (GetDoubleClickTime() as u64).clamp(200, 1000);
+                let tol_x = (GetSystemMetrics(SM_CXDOUBLECLK) / 2).max(6);
+                let tol_y = (GetSystemMetrics(SM_CYDOUBLECLK) / 2).max(6);
+                let mut prev = LAST_DESKTOP_LCLICK.lock();
+                let triggered = if let Some((t, px, py)) = *prev {
+                    now.duration_since(t) <= Duration::from_millis(dbl_ms)
+                        && (ms.pt.x - px).abs() <= tol_x
+                        && (ms.pt.y - py).abs() <= tol_y
+                } else {
+                    false
+                };
+                if triggered {
+                    *prev = None;
+                    if let Some(cb) = DBLCLICK_CB.lock().clone() {
+                        thread::spawn(move || cb());
+                    }
+                } else {
+                    *prev = Some((now, ms.pt.x, ms.pt.y));
+                }
+            } else {
+                *LAST_DESKTOP_LCLICK.lock() = None;
+            }
+        } else if RCLICK_ENABLED.load(Ordering::Relaxed) && (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) {
             let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
             if msg == WM_RBUTTONDOWN {
                 let on_desktop = is_point_on_empty_desktop(ms.pt);

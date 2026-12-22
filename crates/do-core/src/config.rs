@@ -299,6 +299,8 @@ pub struct GeneralCfg {
     pub hide_native_icons: bool,
     #[serde(default = "default_true")]
     pub takeover_desktop_right_click: bool,
+    #[serde(default = "default_true")]
+    pub double_click_desktop_toggle: bool,
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
@@ -338,6 +340,7 @@ impl Default for GeneralCfg {
             last_update_check_ts: 0,
             hide_native_icons: true,
             takeover_desktop_right_click: true,
+            double_click_desktop_toggle: true,
             paused: false,
             single_click_open: false,
             backup_dir: String::new(),
@@ -2263,7 +2266,7 @@ fn default_hk_search() -> String {
     "Ctrl+Alt+-".to_string()
 }
 fn default_hk_toggle() -> String {
-    "Ctrl+Alt+H".to_string()
+    "Ctrl+Alt+F10".to_string()
 }
 fn default_hk_organize() -> String {
     "Ctrl+Alt+R".to_string()

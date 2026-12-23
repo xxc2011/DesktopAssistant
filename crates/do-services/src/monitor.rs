@@ -44,9 +44,27 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::SystemInformation::{
     GetSystemInfo, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
 };
-use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::Threading::{
+    CreateEventW, GetSystemTimes, OpenEventW, ResetEvent, SetEvent, WaitForSingleObject,
+    EVENT_MODIFY_STATE, INFINITE,
+};
 
 pub const DEFAULT_PIPE_NAME: &str = "DesktopOrganizer.Sensors.v1";
+const SENSOR_STOP_EVENT_NAME: &str = r"Local\DesktopOrganizer.Sensors.Stop";
+
+/// Signals any running elevated `--sensor-host` process (including one launched via
+/// Scheduled Task) to exit gracefully when the main DesktopAssistant app shuts down.
+pub fn signal_sensor_host_shutdown() {
+    let w = to_wide(SENSOR_STOP_EVENT_NAME);
+    unsafe {
+        if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(w.as_ptr())) {
+            if !h.is_invalid() {
+                let _ = SetEvent(h);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
 pub const HISTORY_LENGTH: usize = 60;
 const FRESH_MS: u64 = 3500;
 
@@ -832,6 +850,48 @@ pub fn run_sensor_host(stop: Arc<AtomicBool>) {
     let nominal_mhz = read_cpu_nominal_mhz();
     let pdh_perf = PdhScalar::open(r"\Processor Information(_Total)\% Processor Performance");
     let mut pawn = crate::pawnio::PawnSensorEngine::try_init();
+
+    // Listen for graceful shutdown event signaled by the Medium-IL main process on Exit.
+    let stop_evt_name = to_wide(SENSOR_STOP_EVENT_NAME);
+    let stop_c = stop.clone();
+    unsafe {
+        let sddl = to_wide("D:(A;;GA;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)S:(ML;;NW;;;LW)");
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let has_sd = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .is_ok();
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: if has_sd { sd.0 } else { std::ptr::null_mut() },
+            bInheritHandle: false.into(),
+        };
+        let hevt = CreateEventW(
+            if has_sd { Some(&sa) } else { None },
+            true,
+            false,
+            PCWSTR(stop_evt_name.as_ptr()),
+        );
+        if has_sd {
+            let _ = LocalFree(HLOCAL(sd.0));
+        }
+        if let Ok(h) = hevt {
+            if !h.is_invalid() {
+                let _ = ResetEvent(h);
+                let raw = h.0 as isize;
+                thread::spawn(move || {
+                    let h = windows::Win32::Foundation::HANDLE(raw as *mut _);
+                    let _ = WaitForSingleObject(h, INFINITE);
+                    let _ = CloseHandle(h);
+                    stop_c.store(true, Ordering::SeqCst);
+                    std::process::exit(0);
+                });
+            }
+        }
+    }
 
     while !stop.load(Ordering::Relaxed) {
         unsafe {

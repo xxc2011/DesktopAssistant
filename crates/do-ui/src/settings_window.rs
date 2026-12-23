@@ -774,8 +774,10 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "g_tray" => st.cfg.general.show_tray_icon = !st.cfg.general.show_tray_icon,
         "g_paused" => st.cfg.general.paused = !st.cfg.general.paused,
         "g_hidenative" => st.cfg.general.hide_native_icons = !st.cfg.general.hide_native_icons,
-        "g_takeover_rc" => st.cfg.general.takeover_desktop_right_click = !st.cfg.general.takeover_desktop_right_click,
-        "g_dblclick_toggle" => st.cfg.general.double_click_desktop_toggle = !st.cfg.general.double_click_desktop_toggle,
+        "g_takeover_rc" => {
+            st.cfg.general.takeover_desktop_right_click = !st.cfg.general.takeover_desktop_right_click;
+            st.cfg.general.double_click_desktop_toggle = st.cfg.general.takeover_desktop_right_click;
+        }
         "g_single_click" => st.cfg.general.single_click_open = !st.cfg.general.single_click_open,
         "g_public" => st.cfg.rules.include_public_desktop = !st.cfg.rules.include_public_desktop,
         "g_hidden" => st.cfg.rules.show_hidden = !st.cfg.rules.show_hidden,
@@ -2730,8 +2732,7 @@ fn draw_tab_general(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
     checkbox_row(p, st, "g_tray", tr("显示托盘图标", "Show system tray icon"), st.cfg.general.show_tray_icon, lx, &mut ly, cw);
     checkbox_row(p, st, "g_paused", tr("暂停整理（临时冻结，格子保留现状）", "Pause organizing (freeze layout)"), st.cfg.general.paused, lx, &mut ly, cw);
     checkbox_row(p, st, "g_hidenative", tr("隐藏原生桌面图标（退出时自动恢复）", "Hide native desktop icons (restore on exit)"), st.cfg.general.hide_native_icons, lx, &mut ly, cw);
-    checkbox_row(p, st, "g_takeover_rc", tr("接管桌面空白处右键菜单", "Take over empty desktop right-click menu"), st.cfg.general.takeover_desktop_right_click, lx, &mut ly, cw);
-    checkbox_row(p, st, "g_dblclick_toggle", tr("双击桌面空白区域显示或隐藏所有格子", "Double-click empty desktop to show/hide all boxes"), st.cfg.general.double_click_desktop_toggle, lx, &mut ly, cw);
+    checkbox_row(p, st, "g_takeover_rc", tr("接管桌面右键，并支持双击空白处显隐格子", "Take over desktop right-click & double-click to toggle boxes"), st.cfg.general.takeover_desktop_right_click, lx, &mut ly, cw);
     checkbox_row(p, st, "g_single_click", tr("单击直接打开桌面格子里的文件/文件夹（默认双击）", "Single-click to open items in boxes"), st.cfg.general.single_click_open, lx, &mut ly, cw);
 
     ly += 10.0;

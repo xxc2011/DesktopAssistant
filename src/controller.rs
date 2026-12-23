@@ -732,9 +732,10 @@ fn apply_runtime_settings(st: &mut ControllerState) {
     let tip = format!("{} {}", app_info::display_name(), app_info::VERSION);
     st.tray.set_visible(cfg.general.show_tray_icon, &tip);
 
-    DesktopRightClick::set_enabled(cfg.general.takeover_desktop_right_click);
-    DesktopRightClick::set_dblclick_enabled(cfg.general.double_click_desktop_toggle);
-    if !cfg.general.takeover_desktop_right_click {
+    let overlay_vis = st.overlay.is_visible();
+    DesktopRightClick::set_enabled(cfg.general.takeover_desktop_right_click && overlay_vis);
+    DesktopRightClick::set_dblclick_enabled(cfg.general.takeover_desktop_right_click);
+    if !cfg.general.takeover_desktop_right_click || !overlay_vis {
         native::ensure_defview_visible();
     }
     let _ = native::set_native_icons_visible(!cfg.general.hide_native_icons);
@@ -1048,10 +1049,15 @@ fn handle_overlay_action(st: &mut ControllerState, act: OverlayAction) {
             let next = {
                 let mut g = st.cfg.lock();
                 g.general.takeover_desktop_right_click = !g.general.takeover_desktop_right_click;
+                g.general.double_click_desktop_toggle = g.general.takeover_desktop_right_click;
                 let _ = g.save(false);
                 g.general.takeover_desktop_right_click
             };
-            DesktopRightClick::set_enabled(next);
+            DesktopRightClick::set_enabled(next && st.overlay.is_visible());
+            DesktopRightClick::set_dblclick_enabled(next);
+            if !next {
+                native::ensure_defview_visible();
+            }
         }
         OverlayAction::ClipboardActivate(slot) => {
             if let Some(ent) = st.clipboard.activate_reverse(slot) {
@@ -1081,15 +1087,22 @@ fn toggle_overlay(st: &mut ControllerState) {
         if let Some(ref m) = st.monitor {
             m.set_paused(true);
         }
+        DesktopRightClick::set_enabled(false);
+        native::ensure_defview_visible();
         let _ = native::set_native_icons_visible(true);
     } else {
         st.overlay.show();
         if let Some(ref m) = st.monitor {
             m.set_paused(false);
         }
-        if st.cfg.lock().general.hide_native_icons {
+        let (hide_native, takeover) = {
+            let g = st.cfg.lock();
+            (g.general.hide_native_icons, g.general.takeover_desktop_right_click)
+        };
+        if hide_native {
             let _ = native::set_native_icons_visible(false);
         }
+        DesktopRightClick::set_enabled(takeover);
     }
 }
 
@@ -1694,10 +1707,15 @@ fn show_tray_menu(st: &mut ControllerState) {
                 let next = {
                     let mut g = st.cfg.lock();
                     g.general.takeover_desktop_right_click = !g.general.takeover_desktop_right_click;
+                    g.general.double_click_desktop_toggle = g.general.takeover_desktop_right_click;
                     let _ = g.save(false);
                     g.general.takeover_desktop_right_click
                 };
-                DesktopRightClick::set_enabled(next);
+                DesktopRightClick::set_enabled(next && st.overlay.is_visible());
+                DesktopRightClick::set_dblclick_enabled(next);
+                if !next {
+                    native::ensure_defview_visible();
+                }
             }
             9011 => new_note_action(st),
             9012 => {
@@ -1743,6 +1761,7 @@ fn shutdown_clean(st: &mut ControllerState) {
     autoclicker::stop();
     let _ = native::set_native_icons_visible(true);
     st.monitor = None;
+    monitor::signal_sensor_host_shutdown();
     st.tray.remove();
     DoubleCtrlHook::stop();
     DesktopRightClick::stop();

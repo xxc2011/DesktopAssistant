@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
+    version: "v2.4.15",
+    date: "2026-12-23",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.15.exe",
+    titleZh: "双击桌面显隐与右键接管合二为一 · 兼容 UU 远程点击 · 退出同步优雅关闭传感器进程",
+    titleEn: "Unified Double-Click Toggle & Desktop Menu · Remote Desktop Click Support · Clean Sensor Shutdown on Exit",
+    itemsZh: [
+      "桌面接管与双击显隐合二为一：默认开启显示格子与助手右键；在桌面空白处双击隐藏格子的同时自动恢复 Windows 传统桌面右键菜单，再次双击则恢复显示全部格子并重新接管助手右键（设置 → 常规已合并为单一清晰开关）。",
+      "远程桌面与高分屏双击兼容：改用专用标记精确区分自家鼠标连点器与远程桌面输入，全面兼容网易 UU 远程、ToDesk、向日葵与 RDP 下的桌面双击操作，并按 DPI 自适应放宽双击容差。",
+      "退出零后台残留：主程序右下角点击「退出」时，通过跨权限安全命名事件自动通知高权限硬件传感器服务（--sensor-host）同步优雅退出，无需弹窗且无进程残留。"
+    ],
+    itemsEn: [
+      "Unified Desktop Takeover & Double-Click Toggle: Merged into a single default-enabled setting—double-clicking empty desktop hides all boxes and restores the native Windows right-click menu, while double-clicking again restores both boxes and assistant menu.",
+      "Remote Desktop & High-DPI Compatibility: Tagged AutoClicker inputs directly so remote-desktop injected clicks (UU Remote, ToDesk, RDP) work seamlessly, paired with DPI-scaled double-click tolerance.",
+      "Zero Background Leftover on Exit: Exiting the main app now signals the elevated --sensor-host via a cross-privilege Win32 named event to shut down gracefully without any UAC prompt."
+    ]
+  },
+  {
     version: "v2.4.14",
     date: "2026-12-22",
-    latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.14.exe",
     titleZh: "11 国界面语言与地区化日历天气 · 双击桌面切换格子 · 120Hz 丝滑缩放滑块 · 三重桌面右键防误触（开源 GPL-3.0）",
     titleEn: "11 UI Languages & Regional Calendar/Weather · Double-Click Desktop Toggle · Smooth 120Hz Scale Slider · Triple-Verified Desktop Detection",

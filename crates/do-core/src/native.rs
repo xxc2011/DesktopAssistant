@@ -1094,6 +1094,10 @@ pub fn read_raw_wheel_delta(lparam: LPARAM) -> Option<i16> {
 // DesktopRightClick (WH_MOUSE_LL paired swallow + release stuck capture)
 // =========================================================================
 
+/// Tag attached to `SendInput` mouse events synthesized by our AutoClicker so
+/// the desktop double-click hook ignores our own clicker without blocking remote-desktop input.
+pub const AUTOCLICKER_MOUSE_TAG: usize = 0x4441_4143;
+
 type DesktopRClickCb = Arc<dyn Fn(i32, i32) + Send + Sync>;
 type DesktopDblClickCb = Arc<dyn Fn() + Send + Sync>;
 
@@ -1436,12 +1440,13 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let msg = wparam.0 as u32;
         if msg == WM_LBUTTONDOWN && DBLCLICK_ENABLED.load(Ordering::Relaxed) {
             let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-            // Ignore injected clicks (e.g. AutoClicker) and strictly verify empty desktop
-            if (ms.flags & 0x01) == 0 && is_point_on_empty_desktop(ms.pt) {
+            // Allow remote-desktop injected clicks (e.g. UU / ToDesk / RDP) while ignoring our own AutoClicker
+            if ms.dwExtraInfo != AUTOCLICKER_MOUSE_TAG && is_point_on_empty_desktop(ms.pt) {
                 let now = Instant::now();
-                let dbl_ms = (GetDoubleClickTime() as u64).clamp(200, 1000);
-                let tol_x = (GetSystemMetrics(SM_CXDOUBLECLK) / 2).max(6);
-                let tol_y = (GetSystemMetrics(SM_CYDOUBLECLK) / 2).max(6);
+                let dbl_ms = (GetDoubleClickTime() as u64).clamp(450, 1000);
+                let dpi_tol = (dpi_scale() * 14.0).round() as i32;
+                let tol_x = (GetSystemMetrics(SM_CXDOUBLECLK) * 2).max(dpi_tol).max(16);
+                let tol_y = (GetSystemMetrics(SM_CYDOUBLECLK) * 2).max(dpi_tol).max(16);
                 let mut prev = LAST_DESKTOP_LCLICK.lock();
                 let triggered = if let Some((t, px, py)) = *prev {
                     now.duration_since(t) <= Duration::from_millis(dbl_ms)
@@ -1452,6 +1457,7 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 };
                 if triggered {
                     *prev = None;
+                    diag::event("桌面空白处双击：切换格子显隐与右键接管");
                     if let Some(cb) = DBLCLICK_CB.lock().clone() {
                         thread::spawn(move || cb());
                     }

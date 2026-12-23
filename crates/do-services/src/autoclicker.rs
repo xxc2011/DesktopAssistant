@@ -403,6 +403,7 @@ fn send_global_input(button: &str, key_vk: u32) {
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dwFlags: flag_down,
+                    dwExtraInfo: do_core::native::AUTOCLICKER_MOUSE_TAG,
                     ..Default::default()
                 },
             },
@@ -412,6 +413,7 @@ fn send_global_input(button: &str, key_vk: u32) {
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dwFlags: flag_up,
+                    dwExtraInfo: do_core::native::AUTOCLICKER_MOUSE_TAG,
                     ..Default::default()
                 },
             },

@@ -120,6 +120,7 @@ pub enum TitleBtnKind {
     Fold,
     Dock,
     Lock,
+    ViewMode,
     Search,
     WallPin,
     WallRandom,
@@ -170,6 +171,49 @@ impl Default for BoxRuntimeState {
     }
 }
 
+pub const DETAILS_HEADER_H: f32 = 22.0;
+pub const DETAILS_ROW_H: f32 = 26.0;
+
+pub fn is_details_view(item_view: &str) -> bool {
+    item_view.trim().eq_ignore_ascii_case("details")
+}
+
+pub fn format_item_size(size: u64, is_dir: bool) -> String {
+    if is_dir {
+        return i18n::tr("文件夹", "Folder").to_string();
+    }
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    const TB: f64 = GB * 1024.0;
+    let s = size as f64;
+    if size < 1024 {
+        format!("{size} B")
+    } else if s < MB {
+        format!("{:.1} KB", s / KB)
+    } else if s < GB {
+        format!("{:.1} MB", s / MB)
+    } else if s < TB {
+        format!("{:.2} GB", s / GB)
+    } else {
+        format!("{:.2} TB", s / TB)
+    }
+}
+
+pub fn details_column_widths(view_w: f32) -> (f32, f32, f32) {
+    if view_w >= 280.0 {
+        let date_w = 104.0f32;
+        let size_w = 66.0f32;
+        let name_w = (view_w - date_w - size_w - 8.0).max(80.0);
+        (name_w, size_w, date_w)
+    } else {
+        let date_w = (view_w * 0.34).clamp(62.0, 96.0);
+        let size_w = (view_w * 0.22).clamp(46.0, 62.0);
+        let name_w = (view_w - date_w - size_w - 6.0).max(48.0);
+        (name_w, size_w, date_w)
+    }
+}
+
 pub fn effective_icon_px(icon_size: i32, icon_scale: f64) -> f32 {
     ((icon_size.clamp(16, 96) as f32) * (icon_scale as f32).clamp(0.8, 2.5)).clamp(16.0, 160.0)
 }
@@ -195,6 +239,7 @@ pub fn compute_box_geometry(
     screen_w: f32,
     screen_h: f32,
     rolled: bool,
+    details_mode: bool,
 ) -> (f32, f32, usize, f32) {
     let (tile_min_w, _tile_max_w, tile_h) = tile_metrics(icon_size, icon_scale);
     let has_tabs = is_merged && tabs.len() > 1;
@@ -202,7 +247,7 @@ pub fn compute_box_geometry(
 
     let mut width = spec.width as f32;
     if is_merged && spec.auto_size {
-        let max_rows = spec.max_rows.clamp(2, 12) as usize;
+        let max_rows = cfg_max_rows(spec);
         let cols = ((items.len() + max_rows - 1) / max_rows).clamp(2, 5);
         let items_need = BOX_PAD * 2.0 + (cols as f32) * tile_min_w + ((cols - 1) as f32) * gap_x + 14.0;
         let tabs_need: f32 = tabs
@@ -211,19 +256,29 @@ pub fn compute_box_geometry(
             .sum::<f32>()
             + BOX_PAD * 2.0;
         width = items_need.max(tabs_need).max(200.0).min(screen_w * 0.50);
+        if details_mode {
+            width = width.max(360.0).min(screen_w * 0.52);
+        }
     } else {
         width = width.clamp(if is_merged { 200.0 } else { 140.0 }, screen_w * 0.85);
     }
 
-    let inner_w = (width - BOX_PAD * 2.0 - 10.0).max(tile_min_w);
-    let cols = ((inner_w + gap_x) / (tile_min_w + gap_x)).floor().max(1.0) as usize;
-    let rows = if items.is_empty() {
-        1
+    let (cols, row_h, row_gap, header_extra_h, rows) = if details_mode {
+        let hdr_h = if items.is_empty() { 0.0 } else { DETAILS_HEADER_H + 2.0 };
+        (1usize, DETAILS_ROW_H, 0.0f32, hdr_h, items.len().max(1))
     } else {
-        (items.len() + cols - 1) / cols
+        let inner_w = (width - BOX_PAD * 2.0 - 10.0).max(tile_min_w);
+        let cols = ((inner_w + gap_x) / (tile_min_w + gap_x)).floor().max(1.0) as usize;
+        let rows = if items.is_empty() {
+            1
+        } else {
+            (items.len() + cols - 1) / cols
+        };
+        (cols, tile_h, gap_y, 0.0f32, rows)
     };
-    let content_h = (rows as f32) * tile_h + ((rows.saturating_sub(1)) as f32) * gap_y;
-    let header_h = BOX_PAD + BOX_TITLE_H + tab_area_h + 6.0;
+
+    let content_h = (rows as f32) * row_h + ((rows.saturating_sub(1)) as f32) * row_gap;
+    let header_h = BOX_PAD + BOX_TITLE_H + tab_area_h + 6.0 + header_extra_h;
 
     if rolled && spec.autohide && !spec.locked {
         return (width, BOX_ROLL_H, cols, 0.0);
@@ -238,18 +293,23 @@ pub fn compute_box_geometry(
     } else {
         let natural = header_h + content_h + BOX_PAD;
         if natural <= max_auto_h {
-            natural.max(header_h + tile_h + BOX_PAD)
+            natural.max(header_h + row_h + BOX_PAD)
         } else {
-            let avail_rows = ((max_auto_h - header_h - BOX_PAD + gap_y) / (tile_h + gap_y))
+            let avail_rows = ((max_auto_h - header_h - BOX_PAD + row_gap) / (row_h + row_gap))
                 .floor()
                 .max(1.0);
-            header_h + avail_rows * tile_h + (avail_rows - 1.0) * gap_y + BOX_PAD
+            header_h + avail_rows * row_h + (avail_rows - 1.0) * row_gap + BOX_PAD
         }
     };
 
-    let viewport_h = (height - header_h - BOX_PAD).max(tile_h);
+    let viewport_h = (height - header_h - BOX_PAD).max(row_h);
     let max_scroll = (content_h - viewport_h).max(0.0);
     (width, height, cols, max_scroll)
+}
+
+#[inline]
+fn cfg_max_rows(spec: &BoxSpec) -> usize {
+    spec.max_rows.clamp(2, 12) as usize
 }
 
 pub fn draw_grid_box(
@@ -268,6 +328,7 @@ pub fn draw_grid_box(
     let icon_scale = cfg.appearance.icon_scale;
     let gap_x = cfg.appearance.icon_gap_x.clamp(0, 32) as f32;
     let gap_y = cfg.appearance.icon_gap_y.clamp(0, 32) as f32;
+    let details_mode = cfg.box_view_is_details(if is_merged { "merged" } else { &spec.id });
     let (w, h, cols, max_scroll) = compute_box_geometry(
         spec,
         is_merged,
@@ -280,6 +341,7 @@ pub fn draw_grid_box(
         screen_w,
         screen_h,
         state.rolled,
+        details_mode,
     );
     let x = ((spec.x_ratio as f32) * screen_w).clamp(0.0, (screen_w - w).max(0.0));
     let y = if spec.autohide && !spec.locked {
@@ -343,6 +405,7 @@ pub fn draw_grid_box(
     add_btn(&mut bx, TitleBtnKind::Fold, spec.collapsed, false);
     add_btn(&mut bx, TitleBtnKind::Dock, spec.autohide, spec.locked);
     add_btn(&mut bx, TitleBtnKind::Lock, spec.locked, false);
+    add_btn(&mut bx, TitleBtnKind::ViewMode, details_mode, false);
 
     if is_merged {
         // Subtle separator between window controls and tools
@@ -440,10 +503,10 @@ pub fn draw_grid_box(
     p.draw_line(x + BOX_PAD, cur_y, x + w - BOX_PAD, cur_y, pal.divider.with_alpha(95), 1.0);
     cur_y += 5.0;
 
-    // Items grid viewport
+    // Items viewport (no permanent scrollbar gutter; scroll pip fades out completely when idle)
     let view_x = x + BOX_PAD;
     let view_y = cur_y;
-    let view_w = (w - BOX_PAD * 2.0 - 8.0).max(60.0);
+    let view_w = (w - BOX_PAD * 2.0 - 2.0).max(60.0);
     let view_h = (y + h - BOX_PAD - cur_y).max(20.0);
 
     if items.is_empty() {
@@ -466,6 +529,19 @@ pub fn draw_grid_box(
             true,
             true,
         );
+    } else if details_mode {
+        draw_details_items(p, pal, items, state, view_x, view_y, view_w, view_h, fg, sub, glow);
+
+        // Subtle, ultra-thin scroll indicator only while actively scrolling
+        if state.max_scroll > 1.0 && state.scroll_pip_alpha > 0.02 {
+            let rows_y = view_y + DETAILS_HEADER_H + 2.0;
+            let rows_h = (view_h - DETAILS_HEADER_H - 2.0).max(DETAILS_ROW_H);
+            let total_h = rows_h + state.max_scroll;
+            let thumb_h = ((rows_h / total_h) * rows_h).clamp(20.0, rows_h);
+            let thumb_y = rows_y + (state.scroll_y / state.max_scroll) * (rows_h - thumb_h);
+            let a = (state.scroll_pip_alpha * 90.0).clamp(0.0, 96.0) as u8;
+            p.fill_rounded_rect(x + w - 4.5, thumb_y, 2.5, thumb_h, 1.25, pal.accent.with_alpha(a));
+        }
     } else {
         let (_, _, tile_h) = tile_metrics(icon_size, icon_scale);
         let col_w = (view_w - ((cols - 1) as f32) * gap_x) / (cols as f32);
@@ -494,21 +570,7 @@ pub fn draw_grid_box(
 
             let ix = tx + (col_w - icon_f) * 0.5;
             let iy = ty + 4.0;
-            let alpha_mul = if item.missing { 0.38 } else { 1.0 };
-
-            if item.missing {
-                p.stroke_rounded_rect(ix, iy, icon_f, icon_f, 4.0, sub.with_alpha(130), 1.0, true);
-            } else if let Some(ic) = icons::try_cached(&item.path, item.is_dir) {
-                p.draw_bgra_bitmap(ix, iy, icon_f, icon_f, ic.width, ic.height, &ic.bgra, alpha_mul);
-            } else {
-                // Trigger async icon load; draw crisp placeholder meanwhile
-                let fallback_col = if item.is_dir {
-                    Rgba::rgb(0xF5, 0x9E, 0x0B)
-                } else {
-                    pal.accent
-                };
-                p.fill_rounded_rect(ix + 2.0, iy + 2.0, icon_f - 4.0, icon_f - 4.0, 4.0, fallback_col.with_alpha(180));
-            }
+            draw_box_item_icon(p, pal, item, ix, iy, icon_f, sub);
 
             let label_y = iy + icon_f + 2.0;
             let label_h = (tile_h - (icon_f + 8.0)).max(24.0);
@@ -536,13 +598,13 @@ pub fn draw_grid_box(
         }
         p.pop_clip();
 
-        // Scroll pip indicator
+        // Subtle, ultra-thin scroll indicator only while actively scrolling
         if state.max_scroll > 1.0 && state.scroll_pip_alpha > 0.02 {
             let total_h = view_h + state.max_scroll;
-            let thumb_h = ((view_h / total_h) * view_h).clamp(24.0, view_h);
+            let thumb_h = ((view_h / total_h) * view_h).clamp(20.0, view_h);
             let thumb_y = view_y + (state.scroll_y / state.max_scroll) * (view_h - thumb_h);
-            let a = (state.scroll_pip_alpha * 180.0).clamp(0.0, 220.0) as u8;
-            p.fill_rounded_rect(x + w - 8.0, thumb_y, 4.0, thumb_h, 2.0, pal.accent.with_alpha(a));
+            let a = (state.scroll_pip_alpha * 90.0).clamp(0.0, 96.0) as u8;
+            p.fill_rounded_rect(x + w - 4.5, thumb_y, 2.5, thumb_h, 1.25, pal.accent.with_alpha(a));
         }
     }
 
@@ -622,6 +684,21 @@ fn draw_title_btn_icon(
                     col,
                     1.45,
                 );
+            }
+        }
+        TitleBtnKind::ViewMode => {
+            if active {
+                // Details list icon (3 rows)
+                for dy in [-3.4f32, 0.0, 3.4] {
+                    p.fill_rounded_rect(cx - 4.4, cy + dy - 0.8, 1.8, 1.6, 0.6, col);
+                    p.draw_line(cx - 1.4, cy + dy, cx + 4.4, cy + dy, col, 1.45);
+                }
+            } else {
+                // Tiles 2x2 grid icon
+                p.stroke_rounded_rect(cx - 4.4, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
+                p.stroke_rounded_rect(cx + 0.8, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
+                p.stroke_rounded_rect(cx - 4.4, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
+                p.stroke_rounded_rect(cx + 0.8, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
             }
         }
         TitleBtnKind::Search => {
@@ -3186,4 +3263,221 @@ mod tests {
             assert!(!should_snap_todo_below_date(far_rc, date_rc, 24.0), "mode={mode}");
         }
     }
+
+    #[test]
+    fn details_view_helpers_and_geometry() {
+        assert!(!is_details_view("small_icon"));
+        assert!(!is_details_view("tiles"));
+        assert!(is_details_view("details"));
+        assert!(is_details_view("Details"));
+
+        assert_eq!(format_item_size(512, false), "512 B");
+        assert_eq!(format_item_size(2048, false), "2.0 KB");
+        assert_eq!(format_item_size(3 * 1024 * 1024, false), "3.0 MB");
+
+        let (nw, sw, dw) = details_column_widths(380.0);
+        assert!(nw >= 180.0 && sw > 50.0 && dw > 90.0);
+        assert!(nw + sw + dw <= 380.0);
+
+        let spec = BoxSpec::default();
+        let items: Vec<DesktopItem> = (0..12)
+            .map(|i| DesktopItem {
+                path: format!("C:\\Users\\test\\Desktop\\file_{i}.txt"),
+                name: format!("file_{i}.txt"),
+                display_name: format!("file_{i}"),
+                ext: "txt".to_string(),
+                is_dir: false,
+                size: 1024 * (i as u64 + 1),
+                mtime: chrono::Local::now(),
+                missing: false,
+            })
+            .collect();
+        let (_w, h, cols, max_scroll) = compute_box_geometry(
+            &spec,
+            false,
+            &[],
+            &items,
+            32,
+            1.0,
+            6.0,
+            8.0,
+            1920.0,
+            1080.0,
+            false,
+            true,
+        );
+        assert_eq!(cols, 1);
+        assert!(h > DETAILS_HEADER_H + DETAILS_ROW_H);
+        assert_eq!(max_scroll, 0.0);
+    }
+}
+
+fn draw_box_item_icon(p: &Painter, pal: &Palette, item: &DesktopItem, ix: f32, iy: f32, icon_f: f32, sub: Rgba) {
+    let alpha_mul = if item.missing { 0.38 } else { 1.0 };
+    if item.missing {
+        p.stroke_rounded_rect(ix, iy, icon_f, icon_f, 4.0, sub.with_alpha(130), 1.0, true);
+    } else if let Some(ic) = icons::try_cached(&item.path, item.is_dir) {
+        p.draw_bgra_bitmap(ix, iy, icon_f, icon_f, ic.width, ic.height, &ic.bgra, alpha_mul);
+    } else {
+        let fallback_col = if item.is_dir {
+            Rgba::rgb(0xF5, 0x9E, 0x0B)
+        } else {
+            pal.accent
+        };
+        p.fill_rounded_rect(ix + 2.0, iy + 2.0, icon_f - 4.0, icon_f - 4.0, 4.0, fallback_col.with_alpha(180));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_details_items(
+    p: &Painter,
+    pal: &Palette,
+    items: &[DesktopItem],
+    state: &mut BoxRuntimeState,
+    view_x: f32,
+    view_y: f32,
+    view_w: f32,
+    view_h: f32,
+    fg: Rgba,
+    sub: Rgba,
+    glow: Rgba,
+) {
+    let (name_w, size_w, date_w) = details_column_widths(view_w);
+    let name_x = view_x;
+    let size_x = name_x + name_w + 4.0;
+    let date_x = size_x + size_w + 4.0;
+
+    // Sticky column header
+    let hdr_sub = sub.with_alpha(210);
+    p.draw_glow_text(
+        i18n::tr("名称", "Name"),
+        name_x + 24.0,
+        view_y,
+        (name_w - 24.0).max(20.0),
+        DETAILS_HEADER_H,
+        10.5,
+        FontWeight::SemiBold,
+        hdr_sub,
+        glow,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    p.draw_glow_text(
+        i18n::tr("大小", "Size"),
+        size_x,
+        view_y,
+        size_w,
+        DETAILS_HEADER_H,
+        10.5,
+        FontWeight::SemiBold,
+        hdr_sub,
+        glow,
+        TextAlign::Right,
+        true,
+        false,
+    );
+    p.draw_glow_text(
+        i18n::tr("修改日期", "Date Modified"),
+        date_x,
+        view_y,
+        date_w,
+        DETAILS_HEADER_H,
+        10.5,
+        FontWeight::SemiBold,
+        hdr_sub,
+        glow,
+        TextAlign::Right,
+        true,
+        false,
+    );
+    p.draw_line(
+        view_x,
+        view_y + DETAILS_HEADER_H,
+        view_x + view_w,
+        view_y + DETAILS_HEADER_H,
+        pal.divider.with_alpha(70),
+        1.0,
+    );
+
+    let rows_y = view_y + DETAILS_HEADER_H + 2.0;
+    let rows_h = (view_h - DETAILS_HEADER_H - 2.0).max(DETAILS_ROW_H);
+    p.push_clip(view_x - 2.0, rows_y, view_w + 4.0, rows_h);
+    let icon_f = 16.0f32;
+    for (idx, item) in items.iter().enumerate() {
+        let ry = rows_y + (idx as f32) * DETAILS_ROW_H - state.scroll_y;
+        if ry + DETAILS_ROW_H < rows_y || ry > rows_y + rows_h {
+            continue;
+        }
+        let rc = RectF::new(view_x, ry, view_w, DETAILS_ROW_H);
+        state.tile_rects.push((idx, rc));
+
+        let is_sel = state.selected_paths.contains(&item.path.to_ascii_lowercase());
+        let is_hov = state.hovered_tile == Some(idx);
+        if is_sel {
+            p.fill_rounded_rect(view_x, ry + 1.0, view_w, DETAILS_ROW_H - 2.0, 5.0, pal.accent.with_alpha(58));
+            p.stroke_rounded_rect(view_x, ry + 1.0, view_w, DETAILS_ROW_H - 2.0, 5.0, pal.accent.with_alpha(190), 1.0, false);
+        } else if is_hov {
+            p.fill_rounded_rect(view_x, ry + 1.0, view_w, DETAILS_ROW_H - 2.0, 5.0, pal.row_hover.with_alpha(110));
+        }
+
+        let ix = name_x + 4.0;
+        let iy = ry + (DETAILS_ROW_H - icon_f) * 0.5;
+        draw_box_item_icon(p, pal, item, ix, iy, icon_f, sub);
+
+        let label_fg = if item.missing { fg.with_alpha(120) } else { fg };
+        let meta_fg = if item.missing { sub.with_alpha(105) } else { sub };
+        p.draw_glow_text(
+            &item.display_name,
+            name_x + 24.0,
+            ry,
+            (name_w - 26.0).max(20.0),
+            DETAILS_ROW_H,
+            11.0,
+            FontWeight::Normal,
+            label_fg,
+            glow,
+            TextAlign::Left,
+            true,
+            true,
+        );
+
+        let size_str = format_item_size(item.size, item.is_dir);
+        p.draw_glow_text(
+            &size_str,
+            size_x,
+            ry,
+            size_w,
+            DETAILS_ROW_H,
+            10.5,
+            FontWeight::Normal,
+            meta_fg,
+            glow,
+            TextAlign::Right,
+            true,
+            true,
+        );
+
+        let date_str = item.mtime.format("%Y-%m-%d %H:%M").to_string();
+        p.draw_glow_text(
+            &date_str,
+            date_x,
+            ry,
+            date_w,
+            DETAILS_ROW_H,
+            10.5,
+            FontWeight::Normal,
+            meta_fg,
+            glow,
+            TextAlign::Right,
+            true,
+            true,
+        );
+    }
+
+    if let Some(m) = state.marquee {
+        p.fill_rect(m.x, m.y, m.w, m.h, pal.accent.with_alpha(45));
+        p.stroke_rounded_rect(m.x, m.y, m.w, m.h, 2.0, pal.accent.with_alpha(200), 1.0, false);
+    }
+    p.pop_clip();
 }

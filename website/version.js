@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.15",
+  "version": "2.4.16",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.15",
-  "notes_zh": "1. 「接管桌面右键」与「双击桌面空白区域显隐格子」合二为一：双击桌面空白处隐藏格子的同时自动恢复 Windows 原生右键菜单，再双击显示格子并恢复助手右键；2. 优化远程桌面兼容（放行网易 UU 远程等注入点击并精准屏蔽自家连点器，按 DPI 自适应双击容差）；3. 右下角点「退出」时通过跨权限命名事件同步优雅关闭高权限硬件传感器进程（--sensor-host），彻底不留后台残留。",
-  "notes_en": "1. Unified \"Take over desktop right-click\" and \"Double-click empty desktop to toggle boxes\" into one seamless toggle: double-clicking hides boxes and restores the native Windows desktop menu, and double-clicking again brings back boxes and assistant menu; 2. Improved remote-desktop compatibility (allows injected clicks from UU Remote/RDP while ignoring AutoClicker) with DPI-scaled double-click tolerance; 3. Gracefully shuts down the elevated --sensor-host process on Exit via a cross-privilege named event with zero background leftover."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.16",
+  "notes_zh": "1. 右键「图标大小」升级为「查看」：精简为 16–64 px 五档尺寸，新增「平铺（默认）」与「详细信息（显示名称、大小、修改日期）」双视图；2. 每个分类标签（系统/程序/文档等）与每个独立格子均支持自定义查看方式，并在标题栏右上角新增一键切换按钮，设置 → 分类/格子同步可配；3. 采用隐藏式极细滚动条设计，静止时完全隐藏、滚动瞬间淡入，不遮挡文字与界面美观。",
+  "notes_en": "1. Upgraded right-click \"Icon Size\" to \"View\": streamlined to 16–64 px sizes and added \"Tiles (default)\" and \"Details (Name, Size, Date Modified)\" view modes; 2. Each category tab and individual box now remembers its own view mode with a one-click toggle button in the title bar and dedicated controls in Settings → Categories/Boxes; 3. Auto-hiding ultra-thin scroll indicator stays invisible at rest and fades in briefly only while scrolling."
 };

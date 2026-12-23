@@ -1308,6 +1308,15 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
                 }
             }
         }
+        v @ ("cat_view_tiles" | "cat_view_details") => {
+            let tab_ids: Vec<String> = st.cfg.all_tab_boxes().iter().map(|b| b.id.clone()).collect();
+            if let Some(id) = tab_ids.get(st.sel_cat_idx).cloned() {
+                let mode = if v == "cat_view_details" { "details" } else { "tiles" };
+                if let Some(b) = st.cfg.boxes.iter_mut().find(|b| b.id == id) {
+                    b.view = mode.to_string();
+                }
+            }
+        }
         "cat_edit_patterns" => {
             let tab_ids: Vec<String> = st.cfg.all_tab_boxes().iter().map(|b| b.id.clone()).collect();
             if let Some(id) = tab_ids.get(st.sel_cat_idx).cloned() {
@@ -1411,6 +1420,15 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
             if let Some(id) = ids.get(st.sel_pin_box_idx) {
                 st.cfg.boxes.retain(|b| &b.id != id);
                 st.sel_pin_box_idx = st.sel_pin_box_idx.saturating_sub(1);
+            }
+        }
+        v @ ("pin_view_tiles" | "pin_view_details") => {
+            let ids: Vec<String> = st.cfg.pin_boxes().iter().map(|b| b.id.clone()).collect();
+            if let Some(id) = ids.get(st.sel_pin_box_idx).cloned() {
+                let mode = if v == "pin_view_details" { "details" } else { "tiles" };
+                if let Some(b) = st.cfg.boxes.iter_mut().find(|b| b.id == id) {
+                    b.view = mode.to_string();
+                }
             }
         }
         "pin_add_files" => {
@@ -3151,6 +3169,12 @@ fn draw_tab_categories(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
         value_box(p, st, "cat_rename", t("页签名称"), &tb.name, t("分类名"), rx, &mut ry, cw);
         button_rect(p, st, "cat_kind_pick", &format!("{}{}  ▾", t("收集内容："), tb.kind), false, rx, ry, cw, 26.0);
         ry += 32.0;
+        let is_det = st.cfg.box_view_is_details(&tb.id);
+        p.draw_text(tr("查看方式：", "View Mode:"), rx, ry, 76.0, 26.0, 11.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+        let btn_w = ((cw - 82.0) * 0.5).max(70.0);
+        button_rect(p, st, "cat_view_tiles", tr("平铺", "Tiles"), !is_det, rx + 78.0, ry, btn_w, 26.0);
+        button_rect(p, st, "cat_view_details", tr("详细信息", "Details"), is_det, rx + 84.0 + btn_w, ry, btn_w, 26.0);
+        ry += 32.0;
         if tb.kind == "system" {
             p.draw_text(
                 tr(
@@ -3228,7 +3252,15 @@ fn draw_tab_pinboxes(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: 
         button_rect(p, st, "pin_add_folder", t("添加文件夹…"), false, rx + 94.0, ry, 96.0, 28.0);
         button_rect(p, st, "pin_del_item", t("移除选中"), false, rx + 196.0, ry, 76.0, 28.0);
         button_rect(p, st, "pin_clear", t("清空"), false, rx + 278.0, ry, 54.0, 28.0);
+        ry += 38.0;
+        let is_det = st.cfg.box_view_is_details(&pb.id);
+        p.draw_text(tr("查看方式：", "View Mode:"), rx, ry, 76.0, 26.0, 11.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+        let btn_w = ((cw - 82.0) * 0.5).max(70.0);
+        button_rect(p, st, "pin_view_tiles", tr("平铺", "Tiles"), !is_det, rx + 78.0, ry, btn_w, 26.0);
+        button_rect(p, st, "pin_view_details", tr("详细信息", "Details"), is_det, rx + 84.0 + btn_w, ry, btn_w, 26.0);
+        ry += 32.0;
     }
+    st.content_bottom_y = st.content_bottom_y.max(ly.max(ry) + st.scroll_y + 18.0);
 }
 
 fn draw_tab_notes(p: &Painter, st: &mut SettingsState, lx: f32, _rx: f32, y0: f32, cw: f32) {

@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
+    version: "v2.4.16",
+    date: "2026-12-24",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.16.exe",
+    titleZh: "「查看」双视图（平铺 / 详细信息） · 按标签与格子独立切换 · 隐藏式极细滚动条",
+    titleEn: "View Modes (Tiles / Details) · Per-Tab & Per-Box View Toggle · Auto-Hiding Scroll Indicator",
+    itemsZh: [
+      "桌面与格子右键「查看」升级：原「图标大小」更名为「查看」，精简为 16 / 24 / 32 / 48 / 64 px 五档尺寸，分隔线下方新增「平铺（默认）」与「详细信息（显示名称、大小、修改日期）」双视图模式。",
+      "每标签 / 每格子独立视图与一键切换：合并主窗口各个分类标签（系统、程序、文档等）及每个独立格子均可单独记忆查看方式；标题栏新增一键切换按钮（网格 ↔ 列表图标），设置 → 分类 / 格子页签同步提供选项。",
+      "隐藏式极细滚动条：取消常驻滚动条占位，静止时完全隐藏不遮挡任何内容，仅在滚轮滚动瞬间于最右边缘淡入 2.5 px 半透明提示条并自动淡出。"
+    ],
+    itemsEn: [
+      "Upgraded Context-Menu \"View\": Renamed \"Icon Size\" to \"View\", streamlined sizes to 16–64 px, and added \"Tiles (default)\" and \"Details (Name, Size, Date Modified)\" modes.",
+      "Per-Tab & Per-Box View Modes + Title-Bar Toggle: Every category tab and standalone box remembers its own view mode independently, with a one-click toggle button in every box title bar and matching controls in Settings → Categories & Boxes.",
+      "Auto-Hiding Ultra-Thin Scroll Indicator: Removed permanent scrollbar gutter; stays completely hidden at rest and fades in briefly as a 2.5 px translucent pip only while scrolling."
+    ]
+  },
+  {
     version: "v2.4.15",
     date: "2026-12-23",
-    latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.15.exe",
     titleZh: "双击桌面显隐与右键接管合二为一 · 兼容 UU 远程点击 · 退出同步优雅关闭传感器进程",
     titleEn: "Unified Double-Click Toggle & Desktop Menu · Remote Desktop Click Support · Clean Sensor Shutdown on Exit",

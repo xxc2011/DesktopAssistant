@@ -3338,6 +3338,40 @@ impl AppConfig {
         self.boxes.iter().filter(|b| b.is_pin_box()).collect()
     }
 
+    /// Resolves the effective view mode string (`"details"` or `"tiles"`/`"small_icon"`)
+    /// for either the `"merged"` box (using its active tab) or an individual box ID.
+    pub fn box_view_str(&self, bid: &str) -> &str {
+        let target_id = if bid == "merged" {
+            self.merged.active_tab.as_str()
+        } else {
+            bid
+        };
+        if let Some(b) = self.boxes.iter().find(|b| b.id == target_id) {
+            if !b.view.trim().is_empty() {
+                return b.view.as_str();
+            }
+        }
+        self.appearance.item_view.as_str()
+    }
+
+    /// Returns `true` when the target box or active category tab uses `"details"` view.
+    pub fn box_view_is_details(&self, bid: &str) -> bool {
+        self.box_view_str(bid).trim().eq_ignore_ascii_case("details")
+    }
+
+    /// Sets the view mode (`"details"` or `"tiles"`) on a specific box or active category tab.
+    pub fn set_box_view(&mut self, bid: &str, details: bool) {
+        let target_id = if bid == "merged" {
+            self.merged.active_tab.clone()
+        } else {
+            bid.to_string()
+        };
+        let mode = if details { "details" } else { "tiles" };
+        if let Some(b) = self.boxes.iter_mut().find(|b| b.id == target_id) {
+            b.view = mode.to_string();
+        }
+    }
+
     pub fn effective_backup_dir(&self) -> PathBuf {
         let raw = self.general.backup_dir.trim();
         if raw.is_empty() {

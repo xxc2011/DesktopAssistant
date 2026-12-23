@@ -1062,12 +1062,30 @@ unsafe extern "system" fn overlay_wnd_proc(
                             (st.todo_rt.scroll_y + lines * 54.0).clamp(0.0, st.todo_rt.max_scroll);
                         repaint_overlay(st);
                     } else {
-                        let (isz, isc, gap_y) = {
+                        let (isz, isc, gap_y, hovered_bid_details) = {
                             let g = st.cfg.lock();
-                            (g.appearance.icon_size, g.appearance.icon_scale, g.appearance.icon_gap_y.clamp(0, 32) as f32)
+                            let hovered_bid = st
+                                .box_states
+                                .iter()
+                                .find(|(_, bs)| bs.rect.contains(px, py) && bs.max_scroll > 0.0)
+                                .map(|(id, _)| id.clone());
+                            let is_det = hovered_bid
+                                .as_deref()
+                                .map(|id| g.box_view_is_details(id))
+                                .unwrap_or(false);
+                            (
+                                g.appearance.icon_size,
+                                g.appearance.icon_scale,
+                                g.appearance.icon_gap_y.clamp(0, 32) as f32,
+                                is_det,
+                            )
                         };
-                        let (_, _, tile_h) = overlay_widgets::tile_metrics(isz, isc);
-                        let step = tile_h + gap_y;
+                        let step = if hovered_bid_details {
+                            overlay_widgets::DETAILS_ROW_H * 2.0
+                        } else {
+                            let (_, _, tile_h) = overlay_widgets::tile_metrics(isz, isc);
+                            tile_h + gap_y
+                        };
                         for bs in st.box_states.values_mut() {
                             if bs.rect.contains(px, py) && bs.max_scroll > 0.0 {
                                 bs.scroll_y = (bs.scroll_y + lines * step).clamp(0.0, bs.max_scroll);
@@ -1719,19 +1737,27 @@ fn on_mouse_move(st: &mut OverlayState, x: f32, y: f32) {
             dirty = true;
         }
         if let Some((kind, rc)) = hit {
-            let (collapsed, autohide, locked) = {
+            let (collapsed, autohide, locked, is_details) = {
                 let cfg = st.cfg.lock();
+                let is_det = cfg.box_view_is_details(bid);
                 if bid == "merged" {
-                    (cfg.merged.collapsed, cfg.merged.autohide, cfg.merged.locked)
+                    (cfg.merged.collapsed, cfg.merged.autohide, cfg.merged.locked, is_det)
                 } else {
                     cfg.boxes
                         .iter()
                         .find(|b| &b.id == bid)
-                        .map(|b| (b.collapsed, b.autohide, b.locked))
-                        .unwrap_or((false, false, false))
+                        .map(|b| (b.collapsed, b.autohide, b.locked, is_det))
+                        .unwrap_or((false, false, false, is_det))
                 }
             };
             let msg = match kind {
+                TitleBtnKind::ViewMode => {
+                    if is_details {
+                        tr("切换视图：当前为详细信息（点击切为平铺）", "Switch View: Details (click for Tiles)")
+                    } else {
+                        tr("切换视图：当前为平铺（点击切为详细信息）", "Switch View: Tiles (click for Details)")
+                    }
+                }
                 TitleBtnKind::WallPrev => "上一张壁纸",
                 TitleBtnKind::WallNext => "下一张壁纸",
                 TitleBtnKind::WallRandom => "随机切换壁纸",
@@ -2140,6 +2166,17 @@ fn handle_title_button(st: &mut OverlayState, bid: &str, kind: TitleBtnKind) {
             drop(cfg);
             repaint_overlay(st);
         }
+        TitleBtnKind::ViewMode => {
+            let mut cfg = st.cfg.lock();
+            let next_details = !cfg.box_view_is_details(bid);
+            cfg.set_box_view(bid, next_details);
+            let _ = cfg.save(false);
+            drop(cfg);
+            if let Some(bs) = st.box_states.get_mut(bid) {
+                bs.scroll_y = 0.0;
+            }
+            repaint_overlay(st);
+        }
         TitleBtnKind::Search => (st.on_action)(OverlayAction::ShowSearch),
         TitleBtnKind::WallPrev => (st.on_action)(OverlayAction::WallpaperStep(-1)),
         TitleBtnKind::WallNext => (st.on_action)(OverlayAction::WallpaperStep(1)),
@@ -2195,17 +2232,18 @@ fn rename_box(st: &mut OverlayState, bid: &str) {
 // Context Menus (Empty Desktop / GridBox / Tab / Item / Date / Todo / Note / Monitor)
 // =========================================================================
 
-fn icon_size_submenu(cur_sz: i32) -> MenuEntry {
+fn view_submenu(cur_sz: i32, is_details: bool, cmd_tiles: u32, cmd_details: u32) -> MenuEntry {
     MenuEntry::submenu(
-        format!("{} ({} px)", tr("图标大小", "Icon Size"), cur_sz),
+        tr("查看", "View"),
         vec![
             MenuEntry::checked(6016, tr("小（16 px）", "Small (16 px)"), cur_sz == 16),
             MenuEntry::checked(6024, tr("中（24 px）", "Medium (24 px)"), cur_sz == 24),
             MenuEntry::checked(6032, tr("大（32 px）", "Large (32 px)"), cur_sz == 32),
             MenuEntry::checked(6048, tr("特大（48 px）", "Extra Large (48 px)"), cur_sz == 48),
             MenuEntry::checked(6064, tr("超大（64 px）", "XXL (64 px)"), cur_sz == 64),
-            MenuEntry::checked(6080, tr("巨大（80 px）", "Huge (80 px)"), cur_sz == 80),
-            MenuEntry::checked(6096, tr("巨型（96 px）", "Giant (96 px)"), cur_sz == 96),
+            MenuEntry::sep(),
+            MenuEntry::checked(cmd_tiles, tr("平铺", "Tiles"), !is_details),
+            MenuEntry::checked(cmd_details, tr("详细信息", "Details"), is_details),
         ],
     )
 }
@@ -2607,12 +2645,27 @@ pub fn handle_notes_menu_cmd(owner_hwnd: HWND, cmd: u32, note_ids: &[String]) ->
 
 fn handle_shared_menu_cmd(st: &mut OverlayState, cmd: u32) -> bool {
     match cmd {
-        6016 | 6024 | 6032 | 6048 | 6064 | 6080 | 6096 => {
+        6016 | 6024 | 6032 | 6048 | 6064 => {
             let sz = (cmd - 6000) as i32;
             let mut cfg = st.cfg.lock();
             cfg.appearance.icon_size = sz;
             let _ = cfg.save(false);
             drop(cfg);
+            repaint_overlay(st);
+            true
+        }
+        6101 | 6102 => {
+            let mode = if cmd == 6102 { "details" } else { "tiles" };
+            let mut cfg = st.cfg.lock();
+            cfg.appearance.item_view = mode.to_string();
+            for b in cfg.boxes.iter_mut() {
+                b.view = mode.to_string();
+            }
+            let _ = cfg.save(false);
+            drop(cfg);
+            for bs in st.box_states.values_mut() {
+                bs.scroll_y = 0.0;
+            }
             repaint_overlay(st);
             true
         }
@@ -2648,12 +2701,13 @@ fn hide_desktop_menu_entry(cmd: u32, visible: bool) -> MenuEntry {
 fn show_empty_menu(st: &mut OverlayState, sx: i32, sy: i32) {
     let cfg_snap = st.cfg.lock().clone();
     let cur_sz = cfg_snap.appearance.icon_size;
+    let is_details = overlay_widgets::is_details_view(&cfg_snap.appearance.item_view);
     let wp_pinned = cfg_snap.wallpaper.pinned;
     let (notes_menu, note_ids) = notes_submenu(st.scale);
     let entries = vec![
         MenuEntry::item(1001, tr("立即整理桌面", "Organize Desktop Now")),
         MenuEntry::item(1017, tr("按当前屏幕智能重排窗口", "Smart Reflow Windows to Screen")),
-        icon_size_submenu(cur_sz),
+        view_submenu(cur_sz, is_details, 6101, 6102),
         MenuEntry::item(1002, tr("新建便条", "New Note")),
         notes_menu,
         clipboard_submenu(&st.clipboard, &cfg_snap, st.scale),
@@ -2754,11 +2808,13 @@ fn show_empty_menu(st: &mut OverlayState, sx: i32, sy: i32) {
 }
 
 fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
-    let (cur_sz, is_merged, auto_size, auto_arr, locked, autohide, takeover_rc) = {
+    let (cur_sz, is_details, is_merged, auto_size, auto_arr, locked, autohide, takeover_rc) = {
         let cfg = st.cfg.lock();
+        let is_details = cfg.box_view_is_details(bid);
         if bid == "merged" {
             (
                 cfg.appearance.icon_size,
+                is_details,
                 true,
                 cfg.merged.auto_size,
                 cfg.merged.auto_arrange,
@@ -2769,6 +2825,7 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
         } else if let Some(b) = cfg.boxes.iter().find(|b| b.id == bid) {
             (
                 cfg.appearance.icon_size,
+                is_details,
                 false,
                 false,
                 b.auto_arrange,
@@ -2784,7 +2841,7 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
     let (notes_menu, note_ids) = notes_submenu(st.scale);
     let mut entries = vec![
         MenuEntry::item(2001, tr("立即整理桌面", "Organize Desktop Now")),
-        icon_size_submenu(cur_sz),
+        view_submenu(cur_sz, is_details, 2051, 2052),
         MenuEntry::item(2002, tr("新建便条", "New Note")),
         notes_menu,
         clipboard_submenu(&st.clipboard, &st.cfg.lock(), st.scale),
@@ -2991,6 +3048,16 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
             }
             2032 => handle_title_button(st, bid, TitleBtnKind::Lock),
             2033 => handle_title_button(st, bid, TitleBtnKind::Dock),
+            2051 | 2052 => {
+                let mut cfg = st.cfg.lock();
+                cfg.set_box_view(bid, cmd == 2052);
+                let _ = cfg.save(false);
+                drop(cfg);
+                if let Some(bs) = st.box_states.get_mut(bid) {
+                    bs.scroll_y = 0.0;
+                }
+                repaint_overlay(st);
+            }
             2042 => (st.on_action)(OverlayAction::ToggleDesktopRightClick),
             2040 => (st.on_action)(OverlayAction::OpenSettings(None)),
             2041 => (st.on_action)(OverlayAction::HideOverlay),

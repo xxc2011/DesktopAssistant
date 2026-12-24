@@ -186,20 +186,20 @@ pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport
     let mut errors = Vec::new();
 
     let url_7d = format!("http://www.weather.com.cn/weather/{}.shtml", code);
-    match http_get_text(&url_7d) {
+    match http_get_text(&url_7d, false) {
         Ok(html) => {
             days = parse_7d_html(&html);
         }
         Err(e) => errors.push(format!("7日预报失败: {}", e)),
     }
     if days.is_empty() {
-        if let Ok(html) = http_get_text(&url_7d) {
+        if let Ok(html) = http_get_text(&url_7d, false) {
             days = parse_7d_html(&html);
         }
     }
 
     let url_sk = format!("http://d1.weather.com.cn/sk_2d/{}.html", code);
-    match http_get_text(&url_sk) {
+    match http_get_text(&url_sk, true) {
         Ok(js) => {
             current = parse_current_js(&js);
         }
@@ -427,17 +427,15 @@ fn fetch_open_meteo(full_code: &str, coords: &str, city_fallback: &str) -> Weath
     }
 }
 
-fn http_get_text(url: &str) -> anyhow::Result<String> {
+fn http_get_text(url: &str, with_referer: bool) -> anyhow::Result<String> {
     let agent = crate::net::build_agent(6, 14);
-    let resp = agent
+    let mut req = agent
         .get(url)
-        .set("Referer", "http://www.weather.com.cn/")
-        .set(
-            "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        )
-        .set("Accept-Language", "zh-CN,zh;q=0.9")
-        .call()?;
+        .set("User-Agent", "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1");
+    if with_referer {
+        req = req.set("Referer", "http://www.weather.com.cn/");
+    }
+    let resp = req.call()?;
     let mut bytes = Vec::new();
     resp.into_reader().take(2 * 1024 * 1024).read_to_end(&mut bytes)?;
     if let Ok(s) = std::str::from_utf8(&bytes) {
@@ -551,4 +549,25 @@ fn parse_current_js(js: &str) -> Option<CurrentWeather> {
         humidity: get_str("SD"),
         aqi: get_str("aqi"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn probe_live_shenzhen_weather() {
+        let rep = fetch("101280601", "深圳", true);
+        println!(
+            "ok={} city={} err={} days_len={} cur={:?}",
+            rep.ok,
+            rep.city,
+            rep.error,
+            rep.days.len(),
+            rep.current.as_ref().map(|c| (&c.temp, &c.weather))
+        );
+        assert!(!rep.days.is_empty());
+        assert!(rep.current.is_some());
+    }
 }

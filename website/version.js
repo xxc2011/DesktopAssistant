@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.17",
+  "version": "2.4.18",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.17",
-  "notes_zh": "1. 新增后台「定时提醒」（设置 → 定时提醒）：支持手机闹钟式 7 种重复规则（含中国法定节假日与调休工作日、单双休、轮班制、自定义星期），到前 5 分钟在屏幕四角展示倒计时角标，到点弹出 Direct2D 主题风醒目提醒窗并响铃；格子标题栏新增闹钟图标可一键创建一次性倒计时；2. 支持将格子内的文件/文件夹直接通过 Windows OLE 拖放至微信、浏览器、资源管理器等外部程序；3. 格子与桌面交互优化：默认关闭桌面接管并标注红字【谨慎启用】，格子空白处直通真实桌面原生右键，文件只走原生右键；主格子紧贴左上角且副格子 1mm 并排同高防重叠，无空位时自动贴边缩窄收起；4. 便条右上角改为「＋新增 / ▾折叠 / ×隐藏」，强化热键占用具体进程探测，修复导出诊断包资源管理器切不到前台及 7 日天气偶发空白问题。",
-  "notes_en": "1. Added background Scheduled Reminders (Settings → Reminders) with mobile-alarm repeat rules (Legal Workdays with China holiday/adjusted workday support, Alternate Weekends, Shift Cycles, Custom Days), a 5-min corner countdown badge, and a theme-matched Direct2D alarm popup + sound; added a quick countdown clock button on every box title bar; 2. Enabled standard Windows OLE CF_HDROP drag-and-drop from boxes into external apps (browsers, chats, Explorer); 3. Refined desktop & box UX: desktop takeover off by default with caution notice, box empty-space triggers native Windows Desktop menu, primary box hugs top-left flush with 4px side-by-side non-overlapping siblings and auto-dock fallback; 4. Updated sticky-note header to + New / Fold / × Hide, enhanced hotkey conflict process detection, fixed Explorer foreground reveal for diagnostics export, and added Open-Meteo 7-day forecast fallback."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.18",
+  "notes_zh": "1. 修复中国天气网 7 天预报页因携带 Referer 触发 403 导致一周天气预报空白的问题（实况保留 Referer，7 日预报去除 Referer 并附带 Open-Meteo 兜底），现已完整显示实况与 7 日天气预报；2. 包含 v2.4.17 全部特性：后台定时提醒（支持 7 种手机闹钟式重复规则、5 分钟四角倒计时、Direct2D 主题提醒弹窗）、格子文件 OLE 跨程序拖放、格子空白处原生桌面右键与防重叠紧贴布局。",
+  "notes_en": "1. Fixed 7-day weather forecast appearing blank due to a 403 WAF response on weather.com.cn when sending a Referer header (live conditions keep Referer, 7-day forecast omits it with Open-Meteo fallback); 2. Includes all v2.4.17 features: background scheduled reminders, OLE cross-app file drag-and-drop, native desktop menu on box empty space, and zero-overlap flush box layout."
 };

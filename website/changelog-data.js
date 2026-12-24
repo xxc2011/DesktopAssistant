@@ -3,9 +3,22 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.17",
+    version: "v2.4.18",
     date: "2026-12-24",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.18.exe",
+    titleZh: "修复一周天气预报 403 空白 · 7 日预报与实况双通道恢复",
+    titleEn: "Fixed 7-Day Weather Forecast 403 Blank Issue · Dual-Channel Forecast & Live Weather",
+    itemsZh: [
+      "修复一周天气预报不显示：区分中国天气网 7 日预报页（去除触发 403 反爬的 Referer 头）与实况接口（保留 Referer 校验），实况温度与 7 日预报恢复秒级同步显示，并保留 Open-Meteo 兜底。"
+    ],
+    itemsEn: [
+      "Fixed missing 7-day weather forecast: separated header handling between weather.com.cn 7-day forecast pages (omitting the WAF-triggering Referer) and live weather endpoints (keeping Referer), restoring instant 7-day forecast display with Open-Meteo fallback."
+    ]
+  },
+  {
+    version: "v2.4.17",
+    date: "2026-12-24",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.17.exe",
     titleZh: "后台定时提醒（闹钟/倒计时） · 格子文件跨程序拖放 · 原生桌面级右键 · 防重叠智能贴边与 7 日预报兜底",
     titleEn: "Background Scheduled Reminders · Cross-App OLE File Drag-and-Drop · Native Desktop Context Menu · Zero-Overlap Box Arrangement",

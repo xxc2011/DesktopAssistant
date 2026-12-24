@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::{Interface, GUID, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::core::{implement, Interface, GUID, HRESULT, PCWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+    DV_E_FORMATETC, E_NOTIMPL, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, S_OK, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
@@ -22,7 +25,17 @@ use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING, WIN32_FIND_DATAW,
 };
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC,
+    IEnumSTATDATA, COINIT_APARTMENTTHREADED, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
+    TYMED_HGLOBAL,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
+use windows::Win32::System::Ole::{
+    DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY,
+    DROPEFFECT_LINK, DROPEFFECT_MOVE,
+};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -43,9 +56,10 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IContextMenu, IContextMenu2, IContextMenu3, IShellFolder, SHBindToParent, SHFileOperationW,
-    SHGetKnownFolderIDList, SHGetKnownFolderPath, SHParseDisplayName, ShellExecuteExW,
-    ShellExecuteW, CMF_NORMAL, CMINVOKECOMMANDINFO, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE,
-    KF_FLAG_DEFAULT, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
+    SHCreateStdEnumFmtEtc, SHGetDesktopFolder, SHGetKnownFolderIDList, SHGetKnownFolderPath,
+    SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW, CMF_NORMAL, CMINVOKECOMMANDINFO, DROPFILES,
+    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE, KF_FLAG_DEFAULT, SEE_MASK_IDLIST,
+    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CallNextHookEx, CreatePopupMenu,
@@ -388,6 +402,37 @@ pub fn desktop_listview() -> HWND {
     HWND(c.list_view as *mut _)
 }
 
+pub fn desktop_defview() -> HWND {
+    let _ = desktop_host();
+    let c = LAYER.lock();
+    HWND(c.def_view as *mut _)
+}
+
+/// Triggers the exact native Windows Desktop empty-area context menu (`SHELLDLL_DefView` `WM_CONTEXTMENU`)
+/// at the given screen coordinates. Falls back to `show_shell_background_menu("")` if `SHELLDLL_DefView` is unavailable.
+pub fn trigger_desktop_empty_context_menu(screen_x: i32, screen_y: i32) -> bool {
+    let dv = desktop_defview();
+    if !dv.0.is_null() {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let _ = SetForegroundWindow(dv);
+            let lp = (((screen_y as i16 as u16 as usize) << 16)
+                | (screen_x as i16 as u16 as usize)) as isize;
+            if PostMessageW(
+                dv,
+                windows::Win32::UI::WindowsAndMessaging::WM_CONTEXTMENU,
+                WPARAM(dv.0 as usize),
+                LPARAM(lp),
+            )
+            .is_ok()
+            {
+                return true;
+            }
+        }
+    }
+    show_shell_background_menu("", screen_x, screen_y).is_ok()
+}
+
 pub fn ensure_defview_visible() {
     let _ = desktop_host();
     let dv = HWND(LAYER.lock().def_view as *mut _);
@@ -610,8 +655,60 @@ pub fn open_shell_clsid(clsid: &GUID) -> bool {
 }
 
 pub fn open_in_explorer_select(path: &str) -> bool {
-    let args = format!("/select,\"{}\"", path);
-    shell_open("explorer.exe", "open", &args)
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut opened = false;
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let wide = to_wide(trimmed);
+        let mut full_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        if SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut full_pidl, 0, None).is_ok()
+            && !full_pidl.is_null()
+        {
+            if let Some(parent_dir) = std::path::Path::new(trimmed).parent() {
+                let pwide = to_wide(&parent_dir.to_string_lossy());
+                let mut parent_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                if SHParseDisplayName(PCWSTR(pwide.as_ptr()), None, &mut parent_pidl, 0, None).is_ok()
+                    && !parent_pidl.is_null()
+                {
+                    let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
+                    if SHBindToParent::<IShellFolder>(full_pidl, Some(&mut child)).is_ok()
+                        && !child.is_null()
+                    {
+                        let slice = [child as *const ITEMIDLIST];
+                        if SHOpenFolderAndSelectItems(parent_pidl, Some(&slice), 0).is_ok() {
+                            opened = true;
+                        }
+                    }
+                    CoTaskMemFree(Some(parent_pidl as *const _));
+                }
+            }
+            if !opened && SHOpenFolderAndSelectItems(full_pidl, None, 0).is_ok() {
+                opened = true;
+            }
+            CoTaskMemFree(Some(full_pidl as *const _));
+        }
+    }
+    if !opened {
+        let args = format!("/select,\"{}\"", trimmed);
+        opened = shell_open("explorer.exe", "open", &args);
+    }
+    if opened {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(160));
+            let cls = to_wide("CabinetWClass");
+            unsafe {
+                let hwnd = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()).unwrap_or(HWND::default());
+                if !hwnd.0.is_null() {
+                    let _ = force_foreground(hwnd);
+                }
+            }
+        });
+    }
+    opened
 }
 
 pub fn open_properties_owned(owner: HWND, path: &str) -> bool {
@@ -1811,87 +1908,7 @@ pub fn show_shell_context_menu(
         };
 
         let ctx: IContextMenu = sf.GetUIObjectOf(HWND::default(), &child_pidls, None)?;
-
-        let hmenu = CreatePopupMenu()?;
-        ctx.QueryContextMenu(hmenu, 0, ID_CMD_FIRST, ID_CMD_LAST, CMF_NORMAL)?;
-
-        if !custom_items.is_empty() {
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            append_custom_items(hmenu, custom_items);
-        }
-
-        // Hidden host window for IContextMenu2/3 owner-draw & submenu handling
-        let hinst = GetModuleHandleW(None).unwrap_or_default();
-        let cls_name = to_wide("DesktopOrganizerShellMenuHost");
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(shell_menu_host_proc),
-            hInstance: hinst.into(),
-            lpszClassName: PCWSTR(cls_name.as_ptr()),
-            ..Default::default()
-        };
-        let _ = RegisterClassW(&wc);
-        let host = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            PCWSTR(cls_name.as_ptr()),
-            PCWSTR::null(),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            HWND::default(),
-            HMENU::default(),
-            hinst,
-            None,
-        )?;
-
-        let cm2: Option<IContextMenu2> = ctx.cast().ok();
-        let cm3: Option<IContextMenu3> = ctx.cast().ok();
-        ACTIVE_CTX2.store(
-            cm2.as_ref().map(|c| c as *const _ as isize).unwrap_or(0),
-            Ordering::SeqCst,
-        );
-        ACTIVE_CTX3.store(
-            cm3.as_ref().map(|c| c as *const _ as isize).unwrap_or(0),
-            Ordering::SeqCst,
-        );
-
-        let prev_fg = GetForegroundWindow();
-        try_force_foreground(host);
-        let cmd = TrackPopupMenuEx(
-            hmenu,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-            screen_x,
-            screen_y,
-            host,
-            None,
-        )
-        .0 as u32;
-        let _ = PostMessageW(host, windows::Win32::UI::WindowsAndMessaging::WM_NULL, WPARAM(0), LPARAM(0));
-
-        ACTIVE_CTX2.store(0, Ordering::SeqCst);
-        ACTIVE_CTX3.store(0, Ordering::SeqCst);
-        let _ = DestroyWindow(host);
-        let _ = DestroyMenu(hmenu);
-        if !prev_fg.0.is_null() {
-            let _ = SetForegroundWindow(prev_fg);
-        }
-
-        let mut custom_clicked = None;
-        if cmd >= ID_CUSTOM_BASE {
-            custom_clicked = Some(cmd);
-        } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd) {
-            let verb_id = (cmd - ID_CMD_FIRST) as usize;
-            let ici = CMINVOKECOMMANDINFO {
-                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                lpVerb: windows::core::PCSTR(verb_id as *const u8),
-                nShow: SW_SHOWNORMAL.0,
-                ..Default::default()
-            };
-            if let Err(e) = ctx.InvokeCommand(&ici) {
-                diag::error(&format!("ShellContextMenu InvokeCommand 失败: {}", e));
-            }
-        }
+        let custom_clicked = run_shell_context_menu(&ctx, screen_x, screen_y, custom_items)?;
 
         for p in abs_pidls {
             CoTaskMemFree(Some(p as *const _));
@@ -1899,6 +1916,153 @@ pub fn show_shell_context_menu(
 
         Ok(custom_clicked)
     }
+}
+
+/// Shows the native Windows Explorer background context menu (View, Sort by, Refresh, Display settings, Personalize, New, etc.).
+/// When `dir_path` is empty, uses the virtual Desktop shell folder (`SHGetDesktopFolder()`) directly so it matches
+/// the exact native context menu shown on empty Windows desktop space.
+pub fn show_shell_background_menu(
+    dir_path: &str,
+    screen_x: i32,
+    screen_y: i32,
+) -> anyhow::Result<()> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let host = create_shell_menu_host()?;
+        let desktop_sf = SHGetDesktopFolder()?;
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        let folder: IShellFolder = if !dir_path.trim().is_empty() {
+            let wp = to_wide(dir_path.trim());
+            if SHParseDisplayName(PCWSTR(wp.as_ptr()), None, &mut pidl, 0, None).is_ok()
+                && !pidl.is_null()
+            {
+                desktop_sf
+                    .BindToObject::<_, IShellFolder>(pidl, None)
+                    .unwrap_or_else(|_| desktop_sf.clone())
+            } else {
+                desktop_sf.clone()
+            }
+        } else {
+            desktop_sf.clone()
+        };
+
+        let ctx_res: windows::core::Result<IContextMenu> = folder.CreateViewObject(host);
+        if !pidl.is_null() {
+            CoTaskMemFree(Some(pidl as *const _));
+        }
+        let ctx = match ctx_res {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = DestroyWindow(host);
+                return Err(e.into());
+            }
+        };
+        let _ = run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, &[])?;
+        Ok(())
+    }
+}
+
+unsafe fn create_shell_menu_host() -> anyhow::Result<HWND> {
+    let hinst = GetModuleHandleW(None).unwrap_or_default();
+    let cls_name = to_wide("DesktopOrganizerShellMenuHost");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(shell_menu_host_proc),
+        hInstance: hinst.into(),
+        lpszClassName: PCWSTR(cls_name.as_ptr()),
+        ..Default::default()
+    };
+    let _ = RegisterClassW(&wc);
+    let host = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        PCWSTR(cls_name.as_ptr()),
+        PCWSTR::null(),
+        WS_POPUP,
+        0,
+        0,
+        0,
+        0,
+        HWND::default(),
+        HMENU::default(),
+        hinst,
+        None,
+    )?;
+    Ok(host)
+}
+
+unsafe fn run_shell_context_menu(
+    ctx: &IContextMenu,
+    screen_x: i32,
+    screen_y: i32,
+    custom_items: &[ShellCustomItem],
+) -> anyhow::Result<Option<u32>> {
+    let host = create_shell_menu_host()?;
+    run_shell_context_menu_with_host(host, ctx, screen_x, screen_y, custom_items)
+}
+
+unsafe fn run_shell_context_menu_with_host(
+    host: HWND,
+    ctx: &IContextMenu,
+    screen_x: i32,
+    screen_y: i32,
+    custom_items: &[ShellCustomItem],
+) -> anyhow::Result<Option<u32>> {
+    let hmenu = CreatePopupMenu()?;
+    ctx.QueryContextMenu(hmenu, 0, ID_CMD_FIRST, ID_CMD_LAST, CMF_NORMAL)?;
+
+    if !custom_items.is_empty() {
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+        append_custom_items(hmenu, custom_items);
+    }
+
+    let cm2: Option<IContextMenu2> = ctx.cast().ok();
+    let cm3: Option<IContextMenu3> = ctx.cast().ok();
+    ACTIVE_CTX2.store(
+        cm2.as_ref().map(|c| c as *const _ as isize).unwrap_or(0),
+        Ordering::SeqCst,
+    );
+    ACTIVE_CTX3.store(
+        cm3.as_ref().map(|c| c as *const _ as isize).unwrap_or(0),
+        Ordering::SeqCst,
+    );
+
+    let prev_fg = GetForegroundWindow();
+    try_force_foreground(host);
+    let cmd = TrackPopupMenuEx(
+        hmenu,
+        (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+        screen_x,
+        screen_y,
+        host,
+        None,
+    )
+    .0 as u32;
+    let _ = PostMessageW(host, windows::Win32::UI::WindowsAndMessaging::WM_NULL, WPARAM(0), LPARAM(0));
+
+    ACTIVE_CTX2.store(0, Ordering::SeqCst);
+    ACTIVE_CTX3.store(0, Ordering::SeqCst);
+    let _ = DestroyWindow(host);
+    let _ = DestroyMenu(hmenu);
+    if !prev_fg.0.is_null() {
+        let _ = SetForegroundWindow(prev_fg);
+    }
+
+    let mut custom_clicked = None;
+    if cmd >= ID_CUSTOM_BASE {
+        custom_clicked = Some(cmd);
+    } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd) {
+        let verb_id = (cmd - ID_CMD_FIRST) as usize;
+        let ici = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            lpVerb: windows::core::PCSTR(verb_id as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Err(e) = ctx.InvokeCommand(&ici) {
+            diag::error(&format!("ShellContextMenu InvokeCommand 失败: {}", e));
+        }
+    }
+
+    Ok(custom_clicked)
 }
 
 unsafe fn append_custom_items(hmenu: HMENU, items: &[ShellCustomItem]) {
@@ -2103,5 +2267,189 @@ mod tests {
             true,
             true,
         ));
+    }
+}
+
+#[implement(IDropSource)]
+struct FileDropSource;
+
+impl IDropSource_Impl for FileDropSource_Impl {
+    fn QueryContinueDrag(
+        &self,
+        fescapepressed: BOOL,
+        grfkeystate: MODIFIERKEYS_FLAGS,
+    ) -> HRESULT {
+        if fescapepressed.as_bool() {
+            return DRAGDROP_S_CANCEL;
+        }
+        // MK_LBUTTON = 0x0001
+        if (grfkeystate.0 & 0x0001) == 0 {
+            return DRAGDROP_S_DROP;
+        }
+        S_OK
+    }
+
+    fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+#[implement(IDataObject)]
+struct FileDropDataObject {
+    utf16_multi_sz: Vec<u16>,
+}
+
+impl FileDropDataObject {
+    fn build_hdrop(&self) -> windows::core::Result<HGLOBAL> {
+        let drop_sz = std::mem::size_of::<DROPFILES>();
+        let data_bytes = self.utf16_multi_sz.len() * std::mem::size_of::<u16>();
+        let total = drop_sz + data_bytes;
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total)?;
+            let ptr = GlobalLock(hmem) as *mut u8;
+            if ptr.is_null() {
+                return Err(windows::core::Error::from_win32());
+            }
+            let df = ptr as *mut DROPFILES;
+            (*df).pFiles = drop_sz as u32;
+            (*df).pt = POINT { x: 0, y: 0 };
+            (*df).fNC = BOOL(0);
+            (*df).fWide = BOOL(1);
+            std::ptr::copy_nonoverlapping(
+                self.utf16_multi_sz.as_ptr() as *const u8,
+                ptr.add(drop_sz),
+                data_bytes,
+            );
+            let _ = GlobalUnlock(hmem);
+            Ok(hmem)
+        }
+    }
+}
+
+const CF_HDROP_FMT: u16 = 15;
+
+impl IDataObject_Impl for FileDropDataObject_Impl {
+    fn GetData(&self, pformatetcin: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
+        if pformatetcin.is_null() {
+            return Err(DV_E_FORMATETC.into());
+        }
+        let fmt = unsafe { &*pformatetcin };
+        if fmt.cfFormat != CF_HDROP_FMT || (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
+            return Err(DV_E_FORMATETC.into());
+        }
+        let hmem = self.build_hdrop()?;
+        Ok(STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: hmem },
+            pUnkForRelease: std::mem::ManuallyDrop::new(None),
+        })
+    }
+
+    fn GetDataHere(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *mut STGMEDIUM,
+    ) -> windows::core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
+        if pformatetc.is_null() {
+            return DV_E_FORMATETC;
+        }
+        let fmt = unsafe { &*pformatetc };
+        if fmt.cfFormat == CF_HDROP_FMT && (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) != 0 {
+            S_OK
+        } else {
+            DV_E_FORMATETC
+        }
+    }
+
+    fn GetCanonicalFormatEtc(
+        &self,
+        _pformatectin: *const FORMATETC,
+        pformatetcout: *mut FORMATETC,
+    ) -> HRESULT {
+        if !pformatetcout.is_null() {
+            unsafe {
+                (*pformatetcout).ptd = std::ptr::null_mut();
+            }
+        }
+        windows::Win32::Foundation::DATA_S_SAMEFORMATETC
+    }
+
+    fn SetData(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *const STGMEDIUM,
+        _frelease: BOOL,
+    ) -> windows::core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn EnumFormatEtc(&self, dwdirection: u32) -> windows::core::Result<IEnumFORMATETC> {
+        if dwdirection != DATADIR_GET.0 as u32 {
+            return Err(E_NOTIMPL.into());
+        }
+        let fmts = [FORMATETC {
+            cfFormat: CF_HDROP_FMT,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        }];
+        unsafe { SHCreateStdEnumFmtEtc(&fmts) }
+    }
+
+    fn DAdvise(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _advf: u32,
+        _padvsink: Option<&IAdviseSink>,
+    ) -> windows::core::Result<u32> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+
+    fn DUnadvise(&self, _dwconnection: u32) -> windows::core::Result<()> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+
+    fn EnumDAdvise(&self) -> windows::core::Result<IEnumSTATDATA> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+}
+
+/// Initiates a standard Windows OLE `CF_HDROP` drag-and-drop operation so users can drag files
+/// or folders out of desktop boxes into external applications (browsers, chats, Explorer, etc.).
+pub fn start_file_drag_drop(paths: &[String]) -> bool {
+    let valid: Vec<&str> = paths
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.starts_with("::{") && Path::new(s).exists())
+        .collect();
+    if valid.is_empty() {
+        return false;
+    }
+
+    let mut utf16_multi_sz: Vec<u16> = Vec::new();
+    for p in valid {
+        utf16_multi_sz.extend(p.encode_utf16());
+        utf16_multi_sz.push(0);
+    }
+    utf16_multi_sz.push(0);
+
+    unsafe {
+        let _ = OleInitialize(None);
+        let data_obj: IDataObject = FileDropDataObject { utf16_multi_sz }.into();
+        let drop_src: IDropSource = FileDropSource.into();
+        let mut effect = DROPEFFECT(0);
+        let hr = DoDragDrop(
+            &data_obj,
+            &drop_src,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+            &mut effect,
+        );
+        let _ = hr;
+        hr == DRAGDROP_S_DROP || effect.0 != 0
     }
 }

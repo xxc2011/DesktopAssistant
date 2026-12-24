@@ -9,7 +9,7 @@ pub const DISPLAY_NAME: &str = "桌面助手";
 pub fn display_name() -> &'static str {
     crate::i18n::tr("桌面助手", "Desktop Assistant")
 }
-pub const VERSION: &str = "2.4.16";
+pub const VERSION: &str = "2.4.17";
 pub const EDITION: &str = "Rust / Win32 + Direct2D";
 pub const BUILD_DATE: &str = "2026-12-24";
 pub const COPYRIGHT: &str = "© 2026 PowerPanda · Made by Xichen Studio · Licensed under GNU GPL-3.0 | https://xxc666.com";

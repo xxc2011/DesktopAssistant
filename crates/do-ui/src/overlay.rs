@@ -12,8 +12,7 @@ use do_core::i18n::tr;
 use do_core::native::{
     self, open_in_explorer_select, open_properties, pin_above_desktop, read_raw_wheel_delta,
     recycle_delete, register_raw_mouse_wheel, screen_signature, shell_open,
-    show_shell_context_menu, to_wide, virtual_screen_rect, work_area, ShellCustomItem,
-    ID_CUSTOM_BASE,
+    show_shell_context_menu, to_wide, virtual_screen_rect, work_area,
 };
 use do_core::note_store;
 use do_core::palette::Palette;
@@ -58,6 +57,7 @@ pub enum OverlayAction {
     RefreshWeather,
     NtpSyncNow,
     ShowSearch,
+    QuickReminder,
     OpenCleaner,
     StartScreenshot,
     StartFullscreenScreenshot,
@@ -344,8 +344,8 @@ impl OverlayWindow {
         }
     }
 
-    pub fn show_empty_context_menu_at(&mut self, sx: i32, sy: i32) {
-        show_empty_menu(&mut self.state, sx, sy);
+    pub fn show_empty_context_menu_at(&mut self, _sx: i32, _sy: i32) {
+        // Desktop empty-area assistant context menu removed per user preference
     }
 }
 
@@ -416,45 +416,258 @@ fn sample_all_luma(st: &mut OverlayState) {
 
 fn arrange_windows(st: &mut OverlayState) {
     let mut cfg = st.cfg.lock();
-    let wa = work_area();
-    let sc = st.scale.max(0.5);
+    let wa_rc = primary_work_area_local(st);
     let sw = st.screen_w.max(400.0);
     let sh = st.screen_h.max(300.0);
-    let wa_left = ((wa.left - st.virt_x) as f32) / sc;
-    let wa_top = ((wa.top - st.virt_y) as f32) / sc;
-    let wa_bottom = ((wa.bottom - st.virt_y) as f32) / sc;
-    let mut cur_x = wa_left + 16.0;
-    let mut cur_y = wa_top + 16.0;
+    let wa_left = wa_rc.x;
+    let wa_top = wa_rc.y;
 
+    let mut occupied: Vec<RectF> = Vec::new();
+
+    // 1. Primary desktop box ("merged") hugs the top-left corner flush (0 gap).
     if cfg.merged.auto_arrange && !(cfg.merged.autohide && !cfg.merged.locked) {
-        cfg.merged.x_ratio = (cur_x / sw) as f64;
-        cfg.merged.y_ratio = (cur_y / sh) as f64;
-        let mh = st
+        cfg.merged.x_ratio = (wa_left / sw) as f64;
+        cfg.merged.y_ratio = (wa_top / sh) as f64;
+    }
+    let mut merged_h_for_match = 0.0f32;
+    if !(cfg.merged.autohide && !cfg.merged.locked) {
+        let (mw, mh) = st
             .box_states
             .get("merged")
-            .map(|b| b.rect.h)
-            .unwrap_or(280.0);
-        cur_y += mh + 12.0;
+            .filter(|b| b.rect.w > 10.0 && b.rect.h > 10.0)
+            .map(|b| (b.rect.w, b.rect.h))
+            .unwrap_or(((cfg.merged.width as f32).max(240.0), 280.0));
+        merged_h_for_match = mh;
+        let mx = ((cfg.merged.x_ratio as f32) * sw).clamp(wa_rc.x, (wa_rc.x + wa_rc.w - mw).max(wa_rc.x));
+        let my = ((cfg.merged.y_ratio as f32) * sh).clamp(wa_rc.y, (wa_rc.y + wa_rc.h - mh).max(wa_rc.y));
+        occupied.push(RectF::new(mx, my, mw, mh));
     }
 
+    // 2. Reserve Date, Todo, Monitor panels, Notes + non-auto-arranged pin boxes so nothing overlaps.
+    for r in [st.date_rt.rect, st.todo_rt.rect, st.monitor_rt.rect] {
+        if r.w > 10.0 && r.h > 10.0 {
+            occupied.push(r);
+        }
+    }
+    for nr in &st.note_rts {
+        if nr.rect.w > 10.0 && nr.rect.h > 10.0 {
+            occupied.push(nr.rect);
+        }
+    }
+    for b in &cfg.boxes {
+        if !b.is_pin_box() || b.auto_arrange || (b.autohide && !b.locked) {
+            continue;
+        }
+        let (bw, bh) = st
+            .box_states
+            .get(&b.id)
+            .filter(|r| r.rect.w > 10.0 && r.rect.h > 10.0)
+            .map(|r| (r.rect.w, r.rect.h))
+            .unwrap_or(((b.width as f32).max(160.0), 220.0));
+        let bx = ((b.x_ratio as f32) * sw).clamp(wa_rc.x, (wa_rc.x + wa_rc.w - bw).max(wa_rc.x));
+        let by = ((b.y_ratio as f32) * sh).clamp(wa_rc.y, (wa_rc.y + wa_rc.h - bh).max(wa_rc.y));
+        occupied.push(RectF::new(bx, by, bw, bh));
+    }
+
+    // 3. Place every auto-arranged secondary box in a verified non-overlapping slot (never top-left).
+    //    If there is no room on the desktop, auto-dock & roll it up to the top edge.
+    let mut rolled_ids: Vec<String> = Vec::new();
     for b in &mut cfg.boxes {
         if !b.is_pin_box() || !b.auto_arrange || (b.autohide && !b.locked) {
             continue;
         }
-        let bh = st
+        let (bw, mut bh) = st
             .box_states
             .get(&b.id)
-            .map(|r| r.rect.h)
-            .unwrap_or(200.0);
-        if cur_y + bh > wa_bottom - 16.0 {
-            cur_y = wa_top + 16.0;
-            cur_x += (b.width as f32) + 14.0;
+            .filter(|r| r.rect.w > 10.0 && r.rect.h > 10.0)
+            .map(|r| (r.rect.w, r.rect.h))
+            .unwrap_or(((b.width as f32).max(160.0), 220.0));
+        if merged_h_for_match >= 120.0 && b.height < 80.0 {
+            bh = merged_h_for_match;
         }
-        b.x_ratio = (cur_x / sw).clamp(0.0, 0.85) as f64;
-        b.y_ratio = (cur_y / sh).clamp(0.0, 0.85) as f64;
-        cur_y += bh + 12.0;
+        if let Some((nx, ny)) = overlay_widgets::try_find_non_overlapping_box_pos(bw, bh, wa_rc, &occupied) {
+            if merged_h_for_match >= 120.0 && (ny - wa_top).abs() < 4.0 {
+                b.height = merged_h_for_match as f64;
+            }
+            b.x_ratio = (nx / sw).clamp(0.0, 0.92) as f64;
+            b.y_ratio = (ny / sh).clamp(0.0, 0.92) as f64;
+            occupied.push(RectF::new(nx, ny, bw, bh));
+        } else {
+            let docked_rc = dock_roll_non_overlapping(b, wa_rc, sw, &occupied);
+            occupied.push(docked_rc);
+            rolled_ids.push(b.id.clone());
+        }
     }
     let _ = cfg.save(false);
+    drop(cfg);
+    for id in rolled_ids {
+        if let Some(bs) = st.box_states.get_mut(&id) {
+            bs.rolled = true;
+            bs.left_at = None;
+        }
+    }
+}
+
+/// Docks `spec` to the top edge (`autohide = true, y_ratio = 0.0`) at an X slot that avoids
+/// overlapping any existing box or panel (`occupied`), shrinking its width down to 140px if needed.
+fn dock_roll_non_overlapping(spec: &mut BoxSpec, wa_rc: RectF, sw: f32, occupied: &[RectF]) -> RectF {
+    spec.autohide = true;
+    if spec.y_before_dock.is_none() {
+        spec.y_before_dock = Some(spec.y_ratio);
+    }
+    spec.y_ratio = 0.0;
+
+    let orig_w = (spec.width as f32).clamp(140.0, (wa_rc.w - 32.0).max(140.0));
+    let mut candidates_w = vec![
+        orig_w,
+        (orig_w * 0.80).max(140.0),
+        (orig_w * 0.65).max(140.0),
+        140.0,
+    ];
+    candidates_w.dedup_by(|a, b| (*a - *b).abs() < 4.0);
+
+    let min_x = wa_rc.x + 12.0;
+    let strip_y = wa_rc.y;
+    let strip_h = 24.0f32;
+    for cw in candidates_w {
+        let max_x = (wa_rc.x + wa_rc.w - 12.0 - cw).max(min_x);
+        let mut xs = vec![min_x];
+        for o in occupied {
+            let rx = o.x + o.w + 8.0;
+            if rx >= min_x && rx <= max_x {
+                xs.push(rx);
+            }
+        }
+        let mut gx = min_x;
+        while gx <= max_x {
+            xs.push(gx);
+            gx += 20.0;
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+
+        for cx in xs {
+            let cand = RectF::new(cx, strip_y, cw, strip_h);
+            if !occupied
+                .iter()
+                .any(|o| overlay_widgets::rects_overlap_with_gap(cand, *o, 4.0))
+            {
+                spec.width = cw as f64;
+                spec.x_ratio = (cx / sw).clamp(0.0, 0.94) as f64;
+                return RectF::new(cx, strip_y, cw, overlay_widgets::BOX_ROLL_H);
+            }
+        }
+    }
+
+    // Extreme fallback: narrowest strip on the rightmost free edge
+    let cw = 140.0f32;
+    let cx = (wa_rc.x + wa_rc.w - 12.0 - cw).max(min_x);
+    spec.width = cw as f64;
+    spec.x_ratio = (cx / sw).clamp(0.0, 0.94) as f64;
+    RectF::new(cx, strip_y, cw, overlay_widgets::BOX_ROLL_H)
+}
+
+/// Resolves overlaps after a user manually moves or resizes `moved_bid`.
+/// Conflicting unlocked boxes are pushed away to non-overlapping positions; if the desktop has
+/// no free space, the displaced box auto-docks & rolls up to the top edge.
+fn resolve_box_overlaps(st: &mut OverlayState, moved_bid: &str) {
+    let wa_rc = primary_work_area_local(st);
+    let sw = st.screen_w.max(400.0);
+    let sh = st.screen_h.max(300.0);
+
+    let box_rect_for = |spec: &BoxSpec, id: &str| -> RectF {
+        let (bw, bh) = st
+            .box_states
+            .get(id)
+            .filter(|r| r.rect.w > 10.0 && r.rect.h > 10.0)
+            .map(|r| (r.rect.w, r.rect.h))
+            .unwrap_or(((spec.width as f32).max(160.0), 220.0));
+        let bx = ((spec.x_ratio as f32) * sw).clamp(wa_rc.x, (wa_rc.x + wa_rc.w - bw).max(wa_rc.x));
+        let by = ((spec.y_ratio as f32) * sh).clamp(wa_rc.y, (wa_rc.y + wa_rc.h - bh).max(wa_rc.y));
+        RectF::new(bx, by, bw, bh)
+    };
+
+    let mut cfg = st.cfg.lock();
+    let mut occupied: Vec<RectF> = Vec::new();
+    for r in [st.date_rt.rect, st.todo_rt.rect, st.monitor_rt.rect] {
+        if r.w > 10.0 && r.h > 10.0 {
+            occupied.push(r);
+        }
+    }
+    for nr in &st.note_rts {
+        if nr.rect.w > 10.0 && nr.rect.h > 10.0 {
+            occupied.push(nr.rect);
+        }
+    }
+
+    // Reserve locked boxes first (they cannot move)
+    if cfg.merged.locked {
+        occupied.push(box_rect_for(&cfg.merged, "merged"));
+    }
+    for b in &cfg.boxes {
+        if b.is_pin_box() && b.locked {
+            occupied.push(box_rect_for(b, &b.id));
+        }
+    }
+
+    let mut rolled_ids: Vec<String> = Vec::new();
+
+    // Helper to keep or relocate a single box against `occupied`
+    let place_or_roll = |spec: &mut BoxSpec, id: &str, occupied: &mut Vec<RectF>, rolled: &mut Vec<String>| {
+        if spec.locked || spec.autohide {
+            return;
+        }
+        let cur = box_rect_for(spec, id);
+        let collides = occupied
+            .iter()
+            .any(|o| overlay_widgets::rects_overlap_with_gap(cur, *o, 4.0));
+        if !collides {
+            occupied.push(cur);
+            return;
+        }
+        if let Some((nx, ny)) = overlay_widgets::try_find_non_overlapping_box_pos(cur.w, cur.h, wa_rc, occupied) {
+            spec.x_ratio = (nx / sw).clamp(0.0, 0.92) as f64;
+            spec.y_ratio = (ny / sh).clamp(0.0, 0.92) as f64;
+            occupied.push(RectF::new(nx, ny, cur.w, cur.h));
+        } else {
+            let docked_rc = dock_roll_non_overlapping(spec, wa_rc, sw, occupied);
+            occupied.push(docked_rc);
+            rolled.push(id.to_string());
+        }
+    };
+
+    // Priority 1: Keep the box the user just moved/resized where they put it (unless it collides with a locked box/panel)
+    if moved_bid == "merged" {
+        let mut m_copy = cfg.merged.clone();
+        place_or_roll(&mut m_copy, "merged", &mut occupied, &mut rolled_ids);
+        cfg.merged = m_copy;
+    } else if let Some(b) = cfg.boxes.iter_mut().find(|b| b.id == moved_bid) {
+        let id = b.id.clone();
+        place_or_roll(b, &id, &mut occupied, &mut rolled_ids);
+    }
+
+    // Priority 2: Push away any other unlocked boxes that now overlap
+    if moved_bid != "merged" {
+        let mut m_copy = cfg.merged.clone();
+        place_or_roll(&mut m_copy, "merged", &mut occupied, &mut rolled_ids);
+        cfg.merged = m_copy;
+    }
+    for b in &mut cfg.boxes {
+        if !b.is_pin_box() || b.id == moved_bid {
+            continue;
+        }
+        let id = b.id.clone();
+        place_or_roll(b, &id, &mut occupied, &mut rolled_ids);
+    }
+
+    let _ = cfg.save(false);
+    drop(cfg);
+    for id in rolled_ids {
+        if let Some(bs) = st.box_states.get_mut(&id) {
+            bs.rolled = true;
+            bs.left_at = None;
+        }
+    }
 }
 
 fn primary_work_area_local(st: &OverlayState) -> RectF {
@@ -875,6 +1088,10 @@ fn repaint_overlay(st: &mut OverlayState) {
         }
     }
 
+    // 6b. Upcoming reminder 5-minute corner countdown badge
+    let countdowns = do_services::reminders::latest_countdowns();
+    overlay_widgets::draw_reminder_countdown_badge(&p, &cfg, &pal, &countdowns, wa_local);
+
     // 7. Floating hover tooltip (topmost layer)
     if let Some((anchor, tip)) = &st.hovered_tip {
         let (tw, _) = crate::d2d::measure_text(tip, 11.5, crate::d2d::FontWeight::Normal, 320.0);
@@ -924,9 +1141,6 @@ unsafe extern "system" fn overlay_wnd_proc(
             return LRESULT(0);
         }
         WM_OVERLAY_DESKTOP_RCLICK => {
-            let sx = wparam.0 as i32;
-            let sy = lparam.0 as i32;
-            show_empty_menu(st, sx, sy);
             return LRESULT(0);
         }
         WM_DISPLAYCHANGE | 0x02E0 /* WM_DPICHANGED */ => {
@@ -1204,9 +1418,21 @@ fn on_lbutton_down(st: &mut OverlayState, x: f32, y: f32) {
                 repaint_overlay(st);
                 return;
             }
+            if nr.add_rect.contains(x, y) {
+                create_new_note(st);
+                return;
+            }
             if nr.fold_rect.contains(x, y) {
                 if let Some(mut n) = note_store::all().into_iter().find(|i| i.id == nr.id) {
                     n.folded = !n.folded;
+                    note_store::update(&n);
+                    repaint_overlay(st);
+                }
+                return;
+            }
+            if nr.close_rect.contains(x, y) {
+                if let Some(mut n) = note_store::all().into_iter().find(|i| i.id == nr.id) {
+                    n.hidden = true;
                     note_store::update(&n);
                     repaint_overlay(st);
                 }
@@ -1591,7 +1817,20 @@ fn on_mouse_move(st: &mut OverlayState, x: f32, y: f32) {
             repaint_overlay(st);
             return;
         }
-        DragAction::DragItems { .. } => {
+        DragAction::DragItems { sx, sy, paths, .. } => {
+            let dist = (x - sx).abs() + (y - sy).abs();
+            let inside_any_box = st.box_states.values().any(|bs| bs.rect.contains(x, y));
+            if dist >= 8.0 && !inside_any_box && !paths.is_empty() {
+                let drag_paths = paths.clone();
+                for bs in st.box_states.values_mut() {
+                    bs.drop_hover = false;
+                }
+                st.drag = DragAction::None;
+                unsafe { let _ = ReleaseCapture(); }
+                repaint_overlay(st);
+                let _ = do_core::native::start_file_drag_drop(&drag_paths);
+                return;
+            }
             for (bid, bs) in st.box_states.iter_mut() {
                 let locked = {
                     let cfg = st.cfg.lock();
@@ -1768,6 +2007,7 @@ fn on_mouse_move(st: &mut OverlayState, x: f32, y: f32) {
                         "固定当前壁纸（暂停自动切换）"
                     }
                 }
+                TitleBtnKind::QuickReminder => tr("快速一次性定时提醒（倒计时）", "Quick Countdown Reminder"),
                 TitleBtnKind::Search => "快速搜索文件与应用（双击 Ctrl）",
                 TitleBtnKind::Lock => {
                     if locked {
@@ -1845,9 +2085,16 @@ fn on_lbutton_up(st: &mut OverlayState, x: f32, y: f32) {
     }
 
     match prev {
-        DragAction::MoveBox { .. }
-        | DragAction::ResizeBox { .. }
-        | DragAction::MoveNote { .. }
+        DragAction::MoveBox { id, .. } | DragAction::ResizeBox { id, .. } => {
+            resolve_box_overlaps(st, &id);
+            let notes_snap = current_note_coords();
+            let mut cfg = st.cfg.lock();
+            cfg.capture_layout_profile(&st.last_screen_sig, &notes_snap);
+            let _ = cfg.save(false);
+            drop(cfg);
+            repaint_overlay(st);
+        }
+        DragAction::MoveNote { .. }
         | DragAction::ScaleMonitor { .. }
         | DragAction::ScaleDate { .. } => {
             let notes_snap = current_note_coords();
@@ -2096,7 +2343,7 @@ fn on_rbutton_up(st: &mut OverlayState, x: f32, y: f32) {
             show_tab_menu(st, tid, sx, sy);
             return;
         }
-        // Item menu (native Explorer ShellContextMenu + custom actions)
+        // Item menu (native Windows Explorer ShellContextMenu only)
         let items = items_for_box(st, &bid);
         if let Some((idx, _)) = bs.tile_rects.iter().find(|(_, r)| r.contains(x, y)) {
             if let Some(it) = items.get(*idx) {
@@ -2104,13 +2351,15 @@ fn on_rbutton_up(st: &mut OverlayState, x: f32, y: f32) {
                 return;
             }
         }
-        // Box window menu
-        show_box_menu(st, &bid, sx, sy);
+        // Box window menu: ONLY on the box title bar; box empty area triggers exact native Windows Desktop empty-space menu
+        let title_bottom = bs.rect.y + overlay_widgets::BOX_PAD * 0.7 + overlay_widgets::BOX_TITLE_H + 4.0;
+        if y <= title_bottom {
+            show_box_menu(st, &bid, sx, sy);
+        } else {
+            let _ = do_core::native::trigger_desktop_empty_context_menu(sx, sy);
+        }
         return;
     }
-
-    // 6. Desktop empty area fallback
-    show_empty_menu(st, sx, sy);
 }
 
 fn handle_title_button(st: &mut OverlayState, bid: &str, kind: TitleBtnKind) {
@@ -2177,6 +2426,7 @@ fn handle_title_button(st: &mut OverlayState, bid: &str, kind: TitleBtnKind) {
             }
             repaint_overlay(st);
         }
+        TitleBtnKind::QuickReminder => (st.on_action)(OverlayAction::QuickReminder),
         TitleBtnKind::Search => (st.on_action)(OverlayAction::ShowSearch),
         TitleBtnKind::WallPrev => (st.on_action)(OverlayAction::WallpaperStep(-1)),
         TitleBtnKind::WallNext => (st.on_action)(OverlayAction::WallpaperStep(1)),
@@ -2698,6 +2948,7 @@ fn hide_desktop_menu_entry(cmd: u32, visible: bool) -> MenuEntry {
     MenuEntry::checked(cmd, tr("隐藏桌面窗口", "Hide Desktop Boxes"), visible)
 }
 
+#[allow(dead_code)]
 fn show_empty_menu(st: &mut OverlayState, sx: i32, sy: i32) {
     let cfg_snap = st.cfg.lock().clone();
     let cur_sz = cfg_snap.appearance.icon_size;
@@ -2876,8 +3127,13 @@ fn show_box_menu(st: &mut OverlayState, bid: &str, sx: i32, sy: i32) {
         entries.push(MenuEntry::item(2022, tr("清空格子", "Clear Box")));
         entries.push(MenuEntry::item(2023, tr("从桌面移除这个格子", "Remove Box from Desktop")));
     }
+    let arrange_lbl = if is_merged {
+        tr("自动排列窗口（贴左上角）", "Auto-Arrange Window (Top-Left)")
+    } else {
+        tr("自动排列窗口（避让不重叠）", "Auto-Arrange Window (No Overlap)")
+    };
     entries.extend([
-        MenuEntry::checked(2030, tr("自动排列窗口（贴左上角）", "Auto-Arrange Boxes"), auto_arr),
+        MenuEntry::checked(2030, arrange_lbl, auto_arr),
         MenuEntry::item(2031, tr("高度自适应内容", "Fit Height to Content")),
         MenuEntry::checked(2032, tr("锁定位置与尺寸", "Lock Position & Size"), locked),
         MenuEntry::checked(2033, tr("自动隐藏（缩到顶部）", "Auto-Hide (Roll to Top)"), autohide),
@@ -3170,86 +3426,8 @@ fn show_item_menu(st: &mut OverlayState, bid: &str, item: &DesktopItem, sx: i32,
         }
     };
 
-    let mut custom = vec![ShellCustomItem {
-        id: ID_CUSTOM_BASE + 1,
-        label: if sel_paths.len() > 1 {
-            format!("复制这 {} 项的路径", sel_paths.len())
-        } else {
-            "复制完整路径".to_string()
-        },
-        is_separator: false,
-        children: Vec::new(),
-    }];
-    if bid != "merged" {
-        custom.push(ShellCustomItem {
-            id: ID_CUSTOM_BASE + 2,
-            label: "从这个格子里移走".to_string(),
-            is_separator: false,
-            children: Vec::new(),
-        });
-    } else {
-        let tabs: Vec<(String, String)> = st
-            .cfg
-            .lock()
-            .tab_boxes()
-            .iter()
-            .map(|b| (b.id.clone(), b.name.clone()))
-            .collect();
-        let tab_children: Vec<ShellCustomItem> = tabs
-            .iter()
-            .enumerate()
-            .map(|(i, (_, name))| ShellCustomItem {
-                id: ID_CUSTOM_BASE + 100 + i as u32,
-                label: name.clone(),
-                is_separator: false,
-                children: Vec::new(),
-            })
-            .collect();
-        custom.push(ShellCustomItem {
-            id: 0,
-            label: "固定归属到页签".to_string(),
-            is_separator: false,
-            children: tab_children,
-        });
-        custom.push(ShellCustomItem {
-            id: ID_CUSTOM_BASE + 3,
-            label: "取消固定归属".to_string(),
-            is_separator: false,
-            children: Vec::new(),
-        });
-    }
-
-    match show_shell_context_menu(&sel_paths, sx, sy, &custom) {
-        Ok(Some(cid)) => {
-            if cid == ID_CUSTOM_BASE + 1 {
-                let _ = copy_text_to_clipboard(&sel_paths.join("\r\n"));
-            } else if cid == ID_CUSTOM_BASE + 2 {
-                remove_from_pin_box(st, bid, &sel_paths);
-            } else if cid == ID_CUSTOM_BASE + 3 {
-                let mut cfg = st.cfg.lock();
-                for p in &sel_paths {
-                    cfg.pinned.retain(|k, _| !k.eq_ignore_ascii_case(p));
-                }
-                let _ = cfg.save(false);
-                drop(cfg);
-                refresh_items_inner(st);
-                repaint_overlay(st);
-            } else if cid >= ID_CUSTOM_BASE + 100 {
-                let idx = (cid - (ID_CUSTOM_BASE + 100)) as usize;
-                let tab_id = st.cfg.lock().tab_boxes().get(idx).map(|b| b.id.clone());
-                if let Some(tid) = tab_id {
-                    let mut cfg = st.cfg.lock();
-                    for p in &sel_paths {
-                        cfg.pinned.insert(p.clone(), tid.clone());
-                    }
-                    let _ = cfg.save(false);
-                    drop(cfg);
-                    refresh_items_inner(st);
-                    repaint_overlay(st);
-                }
-            }
-        }
-        Ok(None) => {}
+    match show_shell_context_menu(&sel_paths, sx, sy, &[]) {
+        Ok(_) => {}
         Err(_) => {
             // Fallback menu if Shell COM fails
             let fb = vec![

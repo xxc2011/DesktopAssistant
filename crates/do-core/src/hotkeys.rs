@@ -353,6 +353,15 @@ const KNOWN_GRABBERS: &[(&str, &str)] = &[
     ("copyq", "CopyQ"),
     ("wps", "WPS Office"),
     ("cloudmusic", "网易云音乐"),
+    ("qqmusic", "QQ 音乐"),
+    ("quicker", "Quicker"),
+    ("youdaodict", "网易有道词典"),
+    ("eudic", "欧路词典"),
+    ("deepl", "DeepL"),
+    ("fscapture", "FastStone Capture"),
+    ("dopus", "Directory Opus"),
+    ("potplayer", "PotPlayer"),
+    ("clash", "Clash 代理"),
 ];
 
 pub fn risky_reason(mods: u32, vk: u32) -> Option<&'static str> {
@@ -443,9 +452,15 @@ pub fn find_owner(mods: u32, vk: u32) -> OwnerReport {
     }
 
     if let Some((&best_pid, &best_score)) = scores.iter().max_by_key(|(_, &s)| s) {
-        if best_score >= 50 {
+        if best_score >= 35 {
             let name = process_display_name(best_pid);
-            let conf = if best_score >= 90 { "高" } else { "中" };
+            let conf = if best_score >= 90 {
+                "高"
+            } else if best_score >= 55 {
+                "中"
+            } else {
+                "低"
+            };
             return OwnerReport {
                 outcome: OwnerOutcome::Found,
                 process_name: name.clone(),
@@ -465,6 +480,10 @@ pub fn find_owner(mods: u32, vk: u32) -> OwnerReport {
     }
 }
 
+pub fn active_grabber_candidates() -> String {
+    candidates_block()
+}
+
 fn candidates_block() -> String {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
@@ -473,14 +492,14 @@ fn candidates_block() -> String {
         let lower = name.to_ascii_lowercase();
         for (pat, label) in KNOWN_GRABBERS {
             if lower.contains(pat) && seen.insert(*label) {
-                found.push(*label);
+                found.push(format!("{} ({})", label, name));
             }
         }
     }
     if found.is_empty() {
         "请检查系统托盘中常驻软件的快捷键设置。".to_string()
     } else {
-        format!("常见候选程序：{}", found.join("、"))
+        format!("当前运行中的常见占用程序：{}", found.join("、"))
     }
 }
 

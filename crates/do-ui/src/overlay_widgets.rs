@@ -121,6 +121,7 @@ pub enum TitleBtnKind {
     Dock,
     Lock,
     ViewMode,
+    QuickReminder,
     Search,
     WallPin,
     WallRandom,
@@ -406,6 +407,7 @@ pub fn draw_grid_box(
     add_btn(&mut bx, TitleBtnKind::Dock, spec.autohide, spec.locked);
     add_btn(&mut bx, TitleBtnKind::Lock, spec.locked, false);
     add_btn(&mut bx, TitleBtnKind::ViewMode, details_mode, false);
+    add_btn(&mut bx, TitleBtnKind::QuickReminder, false, false);
 
     if is_merged {
         // Subtle separator between window controls and tools
@@ -700,6 +702,17 @@ fn draw_title_btn_icon(
                 p.stroke_rounded_rect(cx - 4.4, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
                 p.stroke_rounded_rect(cx + 0.8, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
             }
+        }
+        TitleBtnKind::QuickReminder => {
+            // Crisp alarm clock icon
+            p.stroke_ellipse(cx, cy + 0.6, 4.2, 4.2, col, 1.45);
+            p.draw_line(cx - 4.4, cy - 3.6, cx - 2.6, cy - 5.0, col, 1.45);
+            p.draw_line(cx + 4.4, cy - 3.6, cx + 2.6, cy - 5.0, col, 1.45);
+            p.draw_polyline(
+                &[(cx, cy - 1.8), (cx, cy + 0.8), (cx + 2.0, cy + 1.8)],
+                col,
+                1.35,
+            );
         }
         TitleBtnKind::Search => {
             p.stroke_ellipse(cx - 1.2, cy - 1.2, 3.6, 3.6, col, 1.5);
@@ -1722,7 +1735,9 @@ pub fn draw_todo_panel(
 pub struct NoteCardRuntime {
     pub id: String,
     pub rect: RectF,
+    pub add_rect: RectF,
     pub fold_rect: RectF,
+    pub close_rect: RectF,
     pub resize_rect: RectF,
     pub adaptive_luma: f64,
 }
@@ -1794,7 +1809,9 @@ pub fn draw_note_card(
     let sub = palette::mix(adap.sub, Rgba::rgb(0x6E, 0x62, 0x4E), t);
     let glow = adap.glow.with_alpha(((adap.glow.a as f64) * (1.0 - t)).round() as u8);
 
+    let mut add_rect = RectF::new(0.0, 0.0, 0.0, 0.0);
     let mut fold_rect = RectF::new(0.0, 0.0, 0.0, 0.0);
+    let mut close_rect = RectF::new(0.0, 0.0, 0.0, 0.0);
     let mut resize_rect = RectF::new(0.0, 0.0, 0.0, 0.0);
 
     if locked {
@@ -1808,11 +1825,13 @@ pub fn draw_note_card(
             note.title.trim()
         };
         let pin_prefix = if note.pinned { "📌 " } else { "" };
+        let show_time = w >= 215.0;
+        let title_right_pad = if show_time { 122.0 } else { 76.0 };
         p.draw_glow_text(
             &format!("{}{}", pin_prefix, title_str),
             x + 10.0,
             y + 7.0,
-            w - 86.0,
+            (w - title_right_pad).max(36.0),
             21.0,
             12.5,
             FontWeight::SemiBold,
@@ -1822,35 +1841,28 @@ pub fn draw_note_card(
             true,
             false,
         );
-        p.draw_glow_text(
-            &note.time_text(),
-            x + w - 78.0,
-            y + 7.0,
-            44.0,
-            21.0,
-            10.0,
-            FontWeight::Normal,
-            sub,
-            glow,
-            TextAlign::Right,
-            true,
-            false,
-        );
-        fold_rect = RectF::new(x + w - 32.0, y + 7.0, 18.0, 20.0);
-        p.draw_glow_text(
-            if note.folded { "+" } else { "−" },
-            fold_rect.x,
-            fold_rect.y,
-            18.0,
-            20.0,
-            12.0,
-            FontWeight::Bold,
-            fg,
-            glow,
-            TextAlign::Center,
-            true,
-            false,
-        );
+        if show_time {
+            p.draw_glow_text(
+                &note.time_text(),
+                x + w - 118.0,
+                y + 7.0,
+                44.0,
+                21.0,
+                10.0,
+                FontWeight::Normal,
+                sub,
+                glow,
+                TextAlign::Right,
+                true,
+                false,
+            );
+        }
+        close_rect = RectF::new(x + w - 30.0, y + 7.0, 18.0, 20.0);
+        fold_rect = RectF::new(close_rect.x - 20.0, y + 7.0, 18.0, 20.0);
+        add_rect = RectF::new(fold_rect.x - 20.0, y + 7.0, 18.0, 20.0);
+        p.draw_glow_text("＋", add_rect.x, add_rect.y, 18.0, 20.0, 12.5, FontWeight::Bold, pal.accent_text, glow, TextAlign::Center, true, false);
+        p.draw_glow_text(if note.folded { "▾" } else { "▴" }, fold_rect.x, fold_rect.y, 18.0, 20.0, 12.0, FontWeight::Bold, fg, glow, TextAlign::Center, true, false);
+        p.draw_glow_text("×", close_rect.x, close_rect.y, 18.0, 20.0, 13.0, FontWeight::Bold, fg, glow, TextAlign::Center, true, false);
 
         if !note.folded {
             p.draw_line(x + 10.0, y + 31.0, x + w - 10.0, y + 31.0, fg.with_alpha(38), 1.0);
@@ -1884,7 +1896,9 @@ pub fn draw_note_card(
     NoteCardRuntime {
         id: note.id.clone(),
         rect,
+        add_rect,
         fold_rect,
+        close_rect,
         resize_rect,
         adaptive_luma,
     }
@@ -3170,6 +3184,148 @@ fn draw_metric_bar(
 #[allow(dead_code)]
 fn _keep_hashmap(_: HashMap<String, Vec<DesktopItem>>) {}
 
+pub fn rects_overlap_with_gap(a: RectF, b: RectF, gap: f32) -> bool {
+    let half = gap * 0.5;
+    (a.x - half) < (b.x + b.w + half)
+        && (a.x + a.w + half) > (b.x - half)
+        && (a.y - half) < (b.y + b.h + half)
+        && (a.y + a.h + half) > (b.y - half)
+}
+
+/// Tries to find a non-overlapping `(x, y)` inside `wa` for a box of size `(w, h)`,
+/// avoiding all `occupied` rects. Prefers top-aligned side-by-side placement with ~4px (~1mm) gap.
+/// Returns `None` when there is not enough free space.
+pub fn try_find_non_overlapping_box_pos(
+    w: f32,
+    h: f32,
+    wa: RectF,
+    occupied: &[RectF],
+) -> Option<(f32, f32)> {
+    let min_x = wa.x;
+    let min_y = wa.y;
+    let max_x = (wa.x + wa.w - w).max(min_x);
+    let max_y = (wa.y + wa.h - h).max(min_y);
+
+    for gap in [4.0f32, 2.0f32, 0.0f32] {
+        let mut xs: Vec<f32> = vec![min_x];
+        let mut ys: Vec<f32> = vec![min_y];
+        for o in occupied {
+            // Align top with existing boxes first, or stack below with `gap`
+            if o.y >= min_y && o.y <= max_y {
+                ys.push(o.y);
+            }
+            let rx = o.x + o.w + gap;
+            if rx >= min_x && rx <= max_x {
+                xs.push(rx);
+            }
+            let by = o.y + o.h + gap;
+            if by >= min_y && by <= max_y {
+                ys.push(by);
+            }
+        }
+        let mut gx = min_x;
+        while gx <= max_x {
+            xs.push(gx);
+            gx += 24.0;
+        }
+        let mut gy = min_y;
+        while gy <= max_y {
+            ys.push(gy);
+            gy += 24.0;
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        ys.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+
+        // Scan row-first (ys outer, xs inner) so side-by-side top-aligned slots are picked first
+        for &cy in &ys {
+            for &cx in &xs {
+                let cand = RectF::new(cx, cy, w, h);
+                if !occupied.iter().any(|o| rects_overlap_with_gap(cand, *o, gap)) {
+                    return Some((cx, cy));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Finds a non-overlapping `(x, y)` inside `wa` for a box of size `(w, h)`,
+/// avoiding all `occupied` rects (primary desktop box, other boxes, panels).
+pub fn find_non_overlapping_box_pos(w: f32, h: f32, wa: RectF, occupied: &[RectF]) -> (f32, f32) {
+    if let Some(pos) = try_find_non_overlapping_box_pos(w, h, wa, occupied) {
+        return pos;
+    }
+    let margin = 16.0f32;
+    let min_x = wa.x + margin;
+    let min_y = wa.y + margin;
+    (
+        (wa.x + wa.w - margin - w).max(min_x),
+        (wa.y + wa.h - margin - h).max(min_y),
+    )
+}
+
+pub fn draw_reminder_countdown_badge(
+    p: &Painter,
+    cfg: &AppConfig,
+    pal: &Palette,
+    countdowns: &[do_services::reminders::ActiveCountdown],
+    wa: RectF,
+) {
+    if !cfg.reminders.enabled || countdowns.is_empty() {
+        return;
+    }
+    let show = &countdowns[..countdowns.len().min(3)];
+    let w = 236.0f32;
+    let row_h = 28.0f32;
+    let pad = 10.0f32;
+    let h = pad * 2.0 + (show.len() as f32) * row_h;
+    let margin = 18.0f32;
+    let x = match cfg.reminders.corner.as_str() {
+        "tl" | "bl" => wa.x + margin,
+        _ => (wa.x + wa.w - w - margin).max(wa.x + margin),
+    };
+    let y = match cfg.reminders.corner.as_str() {
+        "tl" | "tr" => wa.y + margin,
+        _ => (wa.y + wa.h - h - margin).max(wa.y + margin),
+    };
+
+    p.fill_frosted_panel(x, y, w, h, 10.0, 88, pal, false);
+    p.stroke_rounded_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, 10.0, pal.accent.with_alpha(190), 1.4, false);
+
+    for (i, item) in show.iter().enumerate() {
+        let ry = y + pad + (i as f32) * row_h;
+        let cd = do_services::reminders::format_countdown(item.remaining_secs);
+        p.draw_text(
+            &format!("⏰ {}", item.name),
+            x + 12.0,
+            ry,
+            w - 92.0,
+            row_h,
+            12.5,
+            FontWeight::SemiBold,
+            pal.text,
+            TextAlign::Left,
+            true,
+            false,
+        );
+        p.draw_text(
+            &cd,
+            x + w - 76.0,
+            ry,
+            64.0,
+            row_h,
+            13.0,
+            FontWeight::Bold,
+            pal.accent_text,
+            TextAlign::Right,
+            true,
+            false,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3309,6 +3465,30 @@ mod tests {
         assert_eq!(cols, 1);
         assert!(h > DETAILS_HEADER_H + DETAILS_ROW_H);
         assert_eq!(max_scroll, 0.0);
+    }
+
+    #[test]
+    fn non_overlapping_box_placement_never_collides_with_primary_or_siblings() {
+        let wa = RectF::new(0.0, 0.0, 1920.0, 1040.0);
+        let primary = RectF::new(16.0, 16.0, 520.0, 620.0);
+        let date_panel = RectF::new(1620.0, 16.0, 280.0, 260.0);
+        let mut occupied = vec![primary, date_panel];
+
+        let (x1, y1) = find_non_overlapping_box_pos(260.0, 240.0, wa, &occupied);
+        let r1 = RectF::new(x1, y1, 260.0, 240.0);
+        assert!(!rects_overlap_with_gap(r1, primary, 3.0));
+        assert!(!rects_overlap_with_gap(r1, date_panel, 3.0));
+        occupied.push(r1);
+
+        let (x2, y2) = find_non_overlapping_box_pos(260.0, 240.0, wa, &occupied);
+        let r2 = RectF::new(x2, y2, 260.0, 240.0);
+        assert!(!rects_overlap_with_gap(r2, primary, 3.0));
+        assert!(!rects_overlap_with_gap(r2, r1, 3.0));
+        assert!(!rects_overlap_with_gap(r2, date_panel, 3.0));
+
+        // When screen is completely covered, try_find_non_overlapping_box_pos returns None
+        let full_screen = vec![RectF::new(0.0, 0.0, 1920.0, 1040.0)];
+        assert!(try_find_non_overlapping_box_pos(260.0, 240.0, wa, &full_screen).is_none());
     }
 }
 

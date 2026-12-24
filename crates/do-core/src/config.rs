@@ -256,6 +256,8 @@ pub struct AppConfig {
     pub proxy: ProxyCfg,
     #[serde(default)]
     pub shutdown: ShutdownCfg,
+    #[serde(default)]
+    pub reminders: RemindersCfg,
     #[serde(default = "BoxSpec::default_merged")]
     pub merged: BoxSpec,
     #[serde(default = "default_boxes")]
@@ -278,6 +280,128 @@ fn default_version() -> i32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReminderItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_reminder_name")]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_reminder_hour")]
+    pub hour: u8,
+    #[serde(default = "default_reminder_minute")]
+    pub minute: u8,
+    /// `"once"` | `"daily"` | `"legal_workday"` | `"holiday_weekend"` | `"alt_week"` | `"shift"` | `"custom"`
+    #[serde(default = "default_reminder_repeat")]
+    pub repeat: String,
+    /// Monday..Sunday flags for `"custom"` repeat mode.
+    #[serde(default = "default_workdays")]
+    pub custom_days: [bool; 7],
+    /// For `"alt_week"`: whether odd ISO weeks include Saturday as a workday.
+    #[serde(default)]
+    pub alt_week_odd: bool,
+    /// For `"shift"`: consecutive work days & rest days + anchor `YYYY-MM-DD`.
+    #[serde(default = "default_shift_work")]
+    pub shift_work_days: i32,
+    #[serde(default = "default_shift_rest")]
+    pub shift_rest_days: i32,
+    #[serde(default)]
+    pub shift_anchor_date: String,
+    /// True for quick countdown one-shot reminders created from the box title bar.
+    #[serde(default)]
+    pub is_oneshot: bool,
+    /// Target Unix timestamp (seconds) for one-shot countdowns.
+    #[serde(default)]
+    pub target_ts: i64,
+    /// `"YYYY-MM-DD HH:MM"` of the last fire to prevent duplicate triggers within the same minute.
+    #[serde(default)]
+    pub last_fired: String,
+}
+
+fn default_reminder_name() -> String {
+    "开会".to_string()
+}
+fn default_reminder_hour() -> u8 {
+    12
+}
+fn default_reminder_minute() -> u8 {
+    0
+}
+fn default_reminder_repeat() -> String {
+    "once".to_string()
+}
+fn default_workdays() -> [bool; 7] {
+    [true, true, true, true, true, false, false]
+}
+fn default_shift_work() -> i32 {
+    3
+}
+fn default_shift_rest() -> i32 {
+    1
+}
+
+impl Default for ReminderItem {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
+            name: default_reminder_name(),
+            enabled: true,
+            hour: 12,
+            minute: 0,
+            repeat: default_reminder_repeat(),
+            custom_days: default_workdays(),
+            alt_week_odd: false,
+            shift_work_days: 3,
+            shift_rest_days: 1,
+            shift_anchor_date: String::new(),
+            is_oneshot: false,
+            target_ts: 0,
+            last_fired: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemindersCfg {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// `"tl"` | `"bl"` | `"tr"` | `"br"`
+    #[serde(default = "default_reminder_corner")]
+    pub corner: String,
+    #[serde(default = "default_lead_minutes")]
+    pub lead_minutes: i32,
+    #[serde(default = "default_true")]
+    pub sound_enabled: bool,
+    #[serde(default = "default_reminder_presets")]
+    pub presets: Vec<String>,
+    #[serde(default)]
+    pub items: Vec<ReminderItem>,
+}
+
+fn default_reminder_corner() -> String {
+    "br".to_string()
+}
+fn default_lead_minutes() -> i32 {
+    5
+}
+fn default_reminder_presets() -> Vec<String> {
+    vec!["吃饭".to_string(), "下班".to_string(), "开会".to_string()]
+}
+
+impl Default for RemindersCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            corner: default_reminder_corner(),
+            lead_minutes: default_lead_minutes(),
+            sound_enabled: true,
+            presets: default_reminder_presets(),
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralCfg {
     #[serde(default = "default_true")]
     pub auto_start: bool,
@@ -297,9 +421,9 @@ pub struct GeneralCfg {
     pub last_update_check_ts: i64,
     #[serde(default = "default_true")]
     pub hide_native_icons: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub takeover_desktop_right_click: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub double_click_desktop_toggle: bool,
     #[serde(default)]
     pub paused: bool,
@@ -339,8 +463,8 @@ impl Default for GeneralCfg {
             update_interval_days: default_update_interval_days(),
             last_update_check_ts: 0,
             hide_native_icons: true,
-            takeover_desktop_right_click: true,
-            double_click_desktop_toggle: true,
+            takeover_desktop_right_click: false,
+            double_click_desktop_toggle: false,
             paused: false,
             single_click_open: false,
             backup_dir: String::new(),
@@ -2719,6 +2843,7 @@ impl AppConfig {
             translate: TranslateCfg::default(),
             proxy: ProxyCfg::default(),
             shutdown: ShutdownCfg::default(),
+            reminders: RemindersCfg::default(),
             merged: BoxSpec::default_merged(),
             boxes: default_boxes(),
             pinned: HashMap::new(),

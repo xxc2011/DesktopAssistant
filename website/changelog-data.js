@@ -3,9 +3,30 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.16",
+    version: "v2.4.17",
     date: "2026-12-24",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.17.exe",
+    titleZh: "后台定时提醒（闹钟/倒计时） · 格子文件跨程序拖放 · 原生桌面级右键 · 防重叠智能贴边与 7 日预报兜底",
+    titleEn: "Background Scheduled Reminders · Cross-App OLE File Drag-and-Drop · Native Desktop Context Menu · Zero-Overlap Box Arrangement",
+    itemsZh: [
+      "全新后台定时提醒：设置 → 一键直达后新增「定时提醒」，支持手机闹钟式 7 种重复规则（含法定工作日/调休/节假日/单双休/轮班/自定义），前 5 分钟屏幕四角（可选）显示倒计时，到点弹出设置同款主题风醒目提醒窗并响铃；每个格子标题栏新增闹钟图标支持快速倒计时。",
+      "格子文件跨程序拖放：接入标准 Windows OLE CF_HDROP 拖放协议，支持把格子里的文件/文件夹直接拖入浏览器、微信、资源管理器等任意外部程序。",
+      "桌面交互与原生右键重构：「接管桌面右键」默认关闭并附红字【谨慎启用】；移除桌面/格子空白处程序右键，格子内部空白处直通系统原生桌面右键，文件只弹原生右键；程序右键保留在格子标题栏。",
+      "智能防重叠与紧贴对齐：主桌面格子紧贴左上角（0 缝隙），其余格子 4 px 并排同高避让，拖动重叠自动推开，桌面无空位时自动缩窄并贴边收起；便条右上角改为「＋新增 / ▾折叠 / ×隐藏」。",
+      "诊断导出与天气修复：改用 SHOpenFolderAndSelectItems 彻底解决导出诊断包资源管理器无法切到前台的问题；强化热键冲突具体进程探测；7 日天气预报偶发空白时自动回落 Open-Meteo 补全。"
+    ],
+    itemsEn: [
+      "Background Scheduled Reminders: Added Settings → Reminders with 7 mobile-alarm repeat modes (Legal Workdays with China holidays/adjusted workdays, Alternate Weekends, Shift Cycles, Custom Days), a 5-min corner countdown badge, theme-matched Direct2D alarm popup + sound, and a quick countdown button on every box title bar.",
+      "Cross-App OLE File Drag-and-Drop: Implemented Windows OLE CF_HDROP DoDragDrop so files/folders in any box can be dragged directly into browsers, chat apps, and Explorer.",
+      "Streamlined Context Menus: Desktop right-click takeover is now off by default with a red caution label; box empty space opens the exact native Windows Desktop menu, items show native Shell menus only, and assistant menus remain on box title bars.",
+      "Zero-Overlap Flush Layout: Primary box hugs the top-left corner flush while secondary boxes align side-by-side with a 4px gap and matching height; overlapping drags push boxes cleanly or auto-dock & narrow to the top edge. Sticky notes now use + New / Fold / × Hide.",
+      "Diagnostics & Weather Fixes: Switched explorer reveal to SHOpenFolderAndSelectItems + foreground restore, improved hotkey conflict process detection, and added Open-Meteo 7-day forecast fallback."
+    ]
+  },
+  {
+    version: "v2.4.16",
+    date: "2026-12-24",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.16.exe",
     titleZh: "「查看」双视图（平铺 / 详细信息） · 按标签与格子独立切换 · 隐藏式极细滚动条",
     titleEn: "View Modes (Tiles / Details) · Per-Tab & Per-Box View Toggle · Auto-Hiding Scroll Indicator",

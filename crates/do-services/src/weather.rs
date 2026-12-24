@@ -192,6 +192,11 @@ pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport
         }
         Err(e) => errors.push(format!("7日预报失败: {}", e)),
     }
+    if days.is_empty() {
+        if let Ok(html) = http_get_text(&url_7d) {
+            days = parse_7d_html(&html);
+        }
+    }
 
     let url_sk = format!("http://d1.weather.com.cn/sk_2d/{}.html", code);
     match http_get_text(&url_sk) {
@@ -199,6 +204,27 @@ pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport
             current = parse_current_js(&js);
         }
         Err(e) => errors.push(format!("实况失败: {}", e)),
+    }
+
+    // Fallback to Open-Meteo 7-day forecast if weather.com.cn 7d HTML was empty/unreachable
+    if days.is_empty() {
+        let q_name = current
+            .as_ref()
+            .filter(|c| !c.city.is_empty())
+            .map(|c| c.city.clone())
+            .unwrap_or_else(|| city_name.clone());
+        let results = search_cities(&q_name);
+        if let Some((geo_code, _, _)) = results.into_iter().find(|(c, _, _)| c.starts_with("geo:")) {
+            if let Some(coords) = geo_code.strip_prefix("geo:") {
+                let om = fetch_open_meteo(code, coords, &q_name);
+                if !om.days.is_empty() {
+                    days = om.days;
+                }
+                if current.is_none() {
+                    current = om.current;
+                }
+            }
+        }
     }
 
     let ok = !days.is_empty() || current.is_some();
@@ -217,7 +243,8 @@ pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport
         ok,
     };
 
-    if rep.ok {
+    // Only long-cache when 7-day forecast data is present so a transient 7d failure recovers quickly
+    if rep.ok && !rep.days.is_empty() {
         CACHE.lock().entries.insert(code.to_string(), rep.clone());
     }
     rep

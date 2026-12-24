@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.16",
+  "version": "2.4.17",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.16",
-  "notes_zh": "1. 右键「图标大小」升级为「查看」：精简为 16–64 px 五档尺寸，新增「平铺（默认）」与「详细信息（显示名称、大小、修改日期）」双视图；2. 每个分类标签（系统/程序/文档等）与每个独立格子均支持自定义查看方式，并在标题栏右上角新增一键切换按钮，设置 → 分类/格子同步可配；3. 采用隐藏式极细滚动条设计，静止时完全隐藏、滚动瞬间淡入，不遮挡文字与界面美观。",
-  "notes_en": "1. Upgraded right-click \"Icon Size\" to \"View\": streamlined to 16–64 px sizes and added \"Tiles (default)\" and \"Details (Name, Size, Date Modified)\" view modes; 2. Each category tab and individual box now remembers its own view mode with a one-click toggle button in the title bar and dedicated controls in Settings → Categories/Boxes; 3. Auto-hiding ultra-thin scroll indicator stays invisible at rest and fades in briefly only while scrolling."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.17",
+  "notes_zh": "1. 新增后台「定时提醒」（设置 → 定时提醒）：支持手机闹钟式 7 种重复规则（含中国法定节假日与调休工作日、单双休、轮班制、自定义星期），到前 5 分钟在屏幕四角展示倒计时角标，到点弹出 Direct2D 主题风醒目提醒窗并响铃；格子标题栏新增闹钟图标可一键创建一次性倒计时；2. 支持将格子内的文件/文件夹直接通过 Windows OLE 拖放至微信、浏览器、资源管理器等外部程序；3. 格子与桌面交互优化：默认关闭桌面接管并标注红字【谨慎启用】，格子空白处直通真实桌面原生右键，文件只走原生右键；主格子紧贴左上角且副格子 1mm 并排同高防重叠，无空位时自动贴边缩窄收起；4. 便条右上角改为「＋新增 / ▾折叠 / ×隐藏」，强化热键占用具体进程探测，修复导出诊断包资源管理器切不到前台及 7 日天气偶发空白问题。",
+  "notes_en": "1. Added background Scheduled Reminders (Settings → Reminders) with mobile-alarm repeat rules (Legal Workdays with China holiday/adjusted workday support, Alternate Weekends, Shift Cycles, Custom Days), a 5-min corner countdown badge, and a theme-matched Direct2D alarm popup + sound; added a quick countdown clock button on every box title bar; 2. Enabled standard Windows OLE CF_HDROP drag-and-drop from boxes into external apps (browsers, chats, Explorer); 3. Refined desktop & box UX: desktop takeover off by default with caution notice, box empty-space triggers native Windows Desktop menu, primary box hugs top-left flush with 4px side-by-side non-overlapping siblings and auto-dock fallback; 4. Updated sticky-note header to + New / Fold / × Hide, enhanced hotkey conflict process detection, fixed Explorer foreground reveal for diagnostics export, and added Open-Meteo 7-day forecast fallback."
 };

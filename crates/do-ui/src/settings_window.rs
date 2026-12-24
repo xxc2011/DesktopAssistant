@@ -53,6 +53,7 @@ const TABS: &[&str] = &[
     "鼠标连点",
     "翻译",
     "一键直达",
+    "定时提醒",
     "数据与关于",
 ];
 
@@ -72,6 +73,7 @@ const TABS_EN: &[&str] = &[
     "Auto Clicker",
     "Translate",
     "Quick Actions",
+    "Reminders",
     "Data & About",
 ];
 
@@ -164,6 +166,7 @@ struct SettingsState {
     sel_cat_idx: usize,
     sel_pin_box_idx: usize,
     sel_pin_item_idx: usize,
+    sel_reminder_idx: usize,
     city_query: String,
     city_matches: Vec<(String, String, String)>,
     drives: Vec<DriveOption>,
@@ -267,6 +270,7 @@ pub fn show_settings_window(
             win_recorder: None,
             hotkey_conflicts: Vec::new(),
             own_hotkeys,
+            sel_reminder_idx: 0,
             hits: Vec::new(),
             content_bottom_y: 0.0,
             active_slider: None,
@@ -335,6 +339,7 @@ fn resolve_start_tab(page: Option<&str>) -> usize {
         "Auto Clicker" => "鼠标连点",
         "Translate" | "截图翻译" => "翻译",
         "Quick Actions" => "一键直达",
+        "Reminders" => "定时提醒",
         "Data & About" => "数据与关于",
         other => other,
     };
@@ -1209,6 +1214,135 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "qa_boss_style_wps" => {
             st.cfg.quick_actions.boss_style = "wps".to_string();
         }
+        "rem_enabled" => {
+            st.cfg.reminders.enabled = !st.cfg.reminders.enabled;
+        }
+        "rem_sound" => {
+            st.cfg.reminders.sound_enabled = !st.cfg.reminders.sound_enabled;
+        }
+        "rem_corner_tl" => st.cfg.reminders.corner = "tl".to_string(),
+        "rem_corner_bl" => st.cfg.reminders.corner = "bl".to_string(),
+        "rem_corner_tr" => st.cfg.reminders.corner = "tr".to_string(),
+        "rem_corner_br" => st.cfg.reminders.corner = "br".to_string(),
+        "rem_edit_presets" => {
+            let cur = st.cfg.reminders.presets.join(", ");
+            if let Some(raw) = dialogs::prompt_input(
+                t("编辑预设提醒名称"),
+                t("用逗号或空格分隔（如：吃饭, 下班, 开会）："),
+                &cur,
+                false,
+            ) {
+                let list: Vec<String> = raw
+                    .split([',', '，', ';', '、', ' '])
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !list.is_empty() {
+                    st.cfg.reminders.presets = list;
+                }
+            }
+        }
+        "rem_new" => {
+            let def_name = st.cfg.reminders.presets.first().cloned().unwrap_or_else(|| "吃饭".to_string());
+            st.cfg.reminders.items.push(do_core::config::ReminderItem {
+                name: def_name,
+                hour: 12,
+                minute: 0,
+                repeat: "legal_workday".to_string(),
+                enabled: true,
+                ..Default::default()
+            });
+            st.sel_reminder_idx = st.cfg.reminders.items.len().saturating_sub(1);
+        }
+        "rem_del" => {
+            if st.sel_reminder_idx < st.cfg.reminders.items.len() {
+                st.cfg.reminders.items.remove(st.sel_reminder_idx);
+                st.sel_reminder_idx = st.sel_reminder_idx.saturating_sub(1);
+            }
+        }
+        "rem_toggle_item" => {
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                it.enabled = !it.enabled;
+            }
+        }
+        "rem_edit_name" => {
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                if let Some(n) = dialogs::prompt_input(t("提醒名称"), t("输入提醒名称（如 吃饭 / 下班 / 开会）："), &it.name, false) {
+                    if !n.trim().is_empty() {
+                        it.name = n.trim().to_string();
+                    }
+                }
+            }
+        }
+        "rem_edit_time" => {
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                let cur = format!("{:02}:{:02}", it.hour, it.minute);
+                if let Some(raw) = dialogs::prompt_input(t("提醒时间"), t("输入 24 小时制时间（如 12:00 或 18:30）："), &cur, false) {
+                    let clean = raw.trim().replace('：', ":");
+                    let parts: Vec<&str> = clean.split(':').collect();
+                    if parts.len() == 2 {
+                        if let (Ok(h), Ok(m)) = (parts[0].trim().parse::<u8>(), parts[1].trim().parse::<u8>()) {
+                            if h < 24 && m < 60 {
+                                it.hour = h;
+                                it.minute = m;
+                                it.last_fired.clear();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "rem_alt_odd" => {
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                it.alt_week_odd = !it.alt_week_odd;
+            }
+        }
+        "rem_shift_rule" => {
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                let cur = format!("{},{}", it.shift_work_days.max(1), it.shift_rest_days.max(1));
+                if let Some(raw) = dialogs::prompt_input(t("轮班制规则"), t("输入「连续工作天数,休息天数」（例如 3,1 或 4,2）："), &cur, false) {
+                    let parts: Vec<&str> = raw.split([',', '，', '/', ' ']).filter(|s| !s.trim().is_empty()).collect();
+                    if parts.len() >= 2 {
+                        if let (Ok(w), Ok(r)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i32>()) {
+                            it.shift_work_days = w.clamp(1, 30);
+                            it.shift_rest_days = r.clamp(1, 30);
+                            if it.shift_anchor_date.is_empty() {
+                                it.shift_anchor_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        other if other.starts_with("rem_sel_") => {
+            if let Ok(idx) = other[8..].parse::<usize>() {
+                st.sel_reminder_idx = idx;
+            }
+        }
+        other if other.starts_with("rem_rep_") => {
+            let code = &other[8..];
+            if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                it.repeat = code.to_string();
+            }
+        }
+        other if other.starts_with("rem_wd_") => {
+            if let Ok(wd) = other[7..].parse::<usize>() {
+                if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                    if wd < 7 {
+                        it.custom_days[wd] = !it.custom_days[wd];
+                    }
+                }
+            }
+        }
+        other if other.starts_with("rem_preset_pick_") => {
+            if let Ok(idx) = other[16..].parse::<usize>() {
+                if let Some(pname) = st.cfg.reminders.presets.get(idx).cloned() {
+                    if let Some(it) = st.cfg.reminders.items.get_mut(st.sel_reminder_idx) {
+                        it.name = pname;
+                    }
+                }
+            }
+        }
         "qa_test_screen_off" => unsafe {
             if let Ok(host) = windows::Win32::UI::WindowsAndMessaging::FindWindowW(
                 PCWSTR(to_wide("DesktopOrganizerHostWnd").as_ptr()),
@@ -1410,6 +1544,7 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
                         x_ratio: 0.36,
                         y_ratio: 0.06,
                         width: 260.0,
+                        auto_arrange: true,
                         ..Default::default()
                     });
                 }
@@ -2367,7 +2502,8 @@ fn check_all_hotkey_conflicts(st: &mut SettingsState, clipboard_only: bool) {
                     t("可用（当前已生效）").to_string()
                 } else {
                     bad += 1;
-                    t("已被占用").to_string()
+                    let rep = hotkeys::find_owner(p.mods, p.vk);
+                    format!("{} → {}", t("已被占用"), rep.detail)
                 }
             }
             _ => {
@@ -2510,6 +2646,7 @@ fn paint_settings(st: &mut SettingsState) {
         12 => draw_tab_autoclicker(&p, st, lx, rx, base_y, col_w),
         13 => draw_tab_translate(&p, st, lx, rx, base_y, col_w),
         14 => draw_tab_quick_actions(&p, st, lx, rx, base_y, col_w),
+        15 => draw_tab_reminders(&p, st, lx, rx, base_y, col_w),
         _ => draw_tab_data_about(&p, st, lx, rx, base_y, col_w),
     }
     p.pop_clip();
@@ -2639,6 +2776,20 @@ fn section_title(p: &Painter, pal: &Palette, text: &str, x: f32, y: &mut f32, w:
 }
 
 fn checkbox_row(p: &Painter, st: &mut SettingsState, cmd: &str, label: &str, checked: bool, x: f32, y: &mut f32, w: f32) {
+    checkbox_row_warn(p, st, cmd, label, "", checked, x, y, w);
+}
+
+fn checkbox_row_warn(
+    p: &Painter,
+    st: &mut SettingsState,
+    cmd: &str,
+    label: &str,
+    warn_tag: &str,
+    checked: bool,
+    x: f32,
+    y: &mut f32,
+    w: f32,
+) {
     let pal = st.pal;
     let rc = RectF::new(x, *y, w, 24.0);
     if checked {
@@ -2647,7 +2798,18 @@ fn checkbox_row(p: &Painter, st: &mut SettingsState, cmd: &str, label: &str, che
     } else {
         p.stroke_rounded_rect(x, *y + 4.0, 16.0, 16.0, 4.0, pal.panel_border, 1.3, false);
     }
-    p.draw_text(label, x + 24.0, *y, w - 24.0, 24.0, 12.0, FontWeight::Normal, pal.text, TextAlign::Left, true, false);
+    if warn_tag.is_empty() {
+        p.draw_text(label, x + 24.0, *y, w - 24.0, 24.0, 12.0, FontWeight::Normal, pal.text, TextAlign::Left, true, false);
+    } else {
+        let (lw, _) = crate::d2d::measure_text(label, 12.0, FontWeight::Normal, w - 24.0);
+        let text_w = lw.min((w - 24.0).max(40.0));
+        p.draw_text(label, x + 24.0, *y, text_w + 4.0, 24.0, 12.0, FontWeight::Normal, pal.text, TextAlign::Left, true, false);
+        let wx = x + 24.0 + text_w + 4.0;
+        let rem_w = (x + w - wx).max(0.0);
+        if rem_w > 12.0 {
+            p.draw_text(warn_tag, wx, *y, rem_w, 24.0, 12.0, FontWeight::SemiBold, Rgba::rgb(0xDC, 0x26, 0x26), TextAlign::Left, true, false);
+        }
+    }
     st.hits.push((HitControl::Click(cmd.to_string()), rc));
     *y += 28.0;
 }
@@ -2750,7 +2912,17 @@ fn draw_tab_general(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
     checkbox_row(p, st, "g_tray", tr("显示托盘图标", "Show system tray icon"), st.cfg.general.show_tray_icon, lx, &mut ly, cw);
     checkbox_row(p, st, "g_paused", tr("暂停整理（临时冻结，格子保留现状）", "Pause organizing (freeze layout)"), st.cfg.general.paused, lx, &mut ly, cw);
     checkbox_row(p, st, "g_hidenative", tr("隐藏原生桌面图标（退出时自动恢复）", "Hide native desktop icons (restore on exit)"), st.cfg.general.hide_native_icons, lx, &mut ly, cw);
-    checkbox_row(p, st, "g_takeover_rc", tr("接管桌面右键，并支持双击空白处显隐格子", "Take over desktop right-click & double-click to toggle boxes"), st.cfg.general.takeover_desktop_right_click, lx, &mut ly, cw);
+    checkbox_row_warn(
+        p,
+        st,
+        "g_takeover_rc",
+        tr("接管桌面右键，并支持双击空白处显隐格子", "Take over desktop right-click & double-click to toggle boxes"),
+        tr("【谨慎启用】", "[Use with caution]"),
+        st.cfg.general.takeover_desktop_right_click,
+        lx,
+        &mut ly,
+        cw,
+    );
     checkbox_row(p, st, "g_single_click", tr("单击直接打开桌面格子里的文件/文件夹（默认双击）", "Single-click to open items in boxes"), st.cfg.general.single_click_open, lx, &mut ly, cw);
 
     ly += 10.0;
@@ -3506,10 +3678,16 @@ fn draw_tab_hotkeys(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
         true,
     );
     ry += 156.0;
-    for (lbl, msg) in st.hotkey_conflicts.iter().take(8) {
-        p.draw_text(&format!("{}：{}", lbl, msg), rx, ry, cw, 20.0, 11.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
-        ry += 22.0;
+    for (lbl, msg) in st.hotkey_conflicts.iter() {
+        let line = format!("{}：{}", lbl, msg);
+        let is_bad = msg.contains("已被占用") || msg.contains("冲突") || msg.contains("无效") || msg.contains("Occupied");
+        let col = if is_bad { Rgba::rgb(0xDC, 0x26, 0x26) } else { pal.text_sub };
+        let (_, th) = crate::d2d::measure_text(&line, 11.0, FontWeight::Normal, cw);
+        let h = th.max(18.0) + 4.0;
+        p.draw_text(&line, rx, ry, cw, h, 11.0, FontWeight::Normal, col, TextAlign::Left, false, true);
+        ry += h + 2.0;
     }
+    st.content_bottom_y = st.content_bottom_y.max(ly.max(ry) + st.scroll_y + 18.0);
 }
 
 fn draw_tab_search(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {
@@ -4486,6 +4664,319 @@ fn draw_tab_quick_actions(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32,
         160.0,
         28.0,
     );
+}
+
+fn draw_tab_reminders(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {
+    let mut ly = y0;
+    let mut ry = y0;
+    let pal = st.pal;
+
+    section_title(p, &pal, tr("定时提醒与倒计时角标", "Scheduled Reminders & Countdown"), lx, &mut ly, cw);
+    checkbox_row(
+        p,
+        st,
+        "rem_enabled",
+        tr("启用后台定时提醒调度", "Enable background reminder scheduler"),
+        st.cfg.reminders.enabled,
+        lx,
+        &mut ly,
+        cw,
+    );
+    checkbox_row(
+        p,
+        st,
+        "rem_sound",
+        tr("到点时附加系统闹钟声音提醒", "Play sound alert when reminder triggers"),
+        st.cfg.reminders.sound_enabled,
+        lx,
+        &mut ly,
+        cw,
+    );
+
+    p.draw_text(
+        tr("前 5 分钟倒计时角标位置：", "5-min Countdown Corner:"),
+        lx,
+        ly,
+        170.0,
+        24.0,
+        11.5,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    ly += 24.0;
+    let corners = [
+        ("tl", tr("左上角", "Top-Left")),
+        ("bl", tr("左下角", "Bottom-Left")),
+        ("tr", tr("右上角", "Top-Right")),
+        ("br", tr("右下角", "Bottom-Right")),
+    ];
+    let cb_w = ((cw - 18.0) / 4.0).max(58.0);
+    for (i, (code, lbl)) in corners.iter().enumerate() {
+        let active = st.cfg.reminders.corner == *code;
+        button_rect(
+            p,
+            st,
+            &format!("rem_corner_{}", code),
+            lbl,
+            active,
+            lx + (i as f32) * (cb_w + 6.0),
+            ly,
+            cb_w,
+            26.0,
+        );
+    }
+    ly += 34.0;
+
+    let presets_txt = st.cfg.reminders.presets.join(" / ");
+    p.draw_text(
+        &format!("{}{}", tr("预设名称：", "Presets: "), presets_txt),
+        lx,
+        ly,
+        (cw - 108.0).max(100.0),
+        26.0,
+        11.5,
+        FontWeight::Normal,
+        pal.text_body,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    button_rect(
+        p,
+        st,
+        "rem_edit_presets",
+        tr("修改/增加预设…", "Edit Presets…"),
+        false,
+        lx + cw - 104.0,
+        ly,
+        104.0,
+        26.0,
+    );
+    ly += 34.0;
+
+    section_title(p, &pal, tr("闹钟列表", "Alarms & Timers"), lx, &mut ly, cw);
+    let items_snap = st.cfg.reminders.items.clone();
+    if st.sel_reminder_idx >= items_snap.len() && !items_snap.is_empty() {
+        st.sel_reminder_idx = items_snap.len() - 1;
+    }
+    if items_snap.is_empty() {
+        p.draw_text(
+            tr("暂无定时提醒，可点下方「新增定时」或格子标题栏闹钟按钮快速添加", "No reminders yet. Click Add Alarm below or the clock button on any box."),
+            lx,
+            ly,
+            cw,
+            34.0,
+            11.0,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Left,
+            false,
+            true,
+        );
+        ly += 38.0;
+    } else {
+        for (i, item) in items_snap.iter().enumerate() {
+            let rc = RectF::new(lx, ly, cw, 28.0);
+            if i == st.sel_reminder_idx {
+                p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0, pal.accent.with_alpha(45));
+            } else {
+                p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0, pal.panel_sub);
+            }
+            let mark = if item.enabled { "☑" } else { "☐" };
+            let time_s = if item.is_oneshot && item.target_ts > 0 {
+                use chrono::TimeZone;
+                chrono::Local
+                    .timestamp_opt(item.target_ts, 0)
+                    .single()
+                    .map(|dt| dt.format("%H:%M").to_string())
+                    .unwrap_or_else(|| format!("{:02}:{:02}", item.hour, item.minute))
+            } else {
+                format!("{:02}:{:02}", item.hour, item.minute)
+            };
+            let rep_lbl = if item.is_oneshot {
+                tr("倒计时(一次)", "Countdown")
+            } else {
+                do_services::reminders::repeat_label(&item.repeat)
+            };
+            let col = if item.enabled { pal.text } else { pal.text_sub };
+            p.draw_text(
+                &format!("{}  {} · {}  ({})", mark, time_s, item.name, rep_lbl),
+                rc.x + 8.0,
+                rc.y,
+                rc.w - 16.0,
+                28.0,
+                11.5,
+                FontWeight::Normal,
+                col,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            st.hits.push((HitControl::Click(format!("rem_sel_{}", i)), rc));
+            ly += 32.0;
+        }
+    }
+
+    button_rect(p, st, "rem_new", tr("新增定时", "Add Alarm"), true, lx, ly + 4.0, 92.0, 28.0);
+    button_rect(p, st, "rem_toggle_item", tr("启用/停用", "Toggle"), false, lx + 98.0, ly + 4.0, 84.0, 28.0);
+    button_rect(p, st, "rem_del", tr("删除", "Delete"), false, lx + 188.0, ly + 4.0, 64.0, 28.0);
+    ly += 38.0;
+
+    // Right column: Selected reminder editing + Mobile-alarm-style Repeat options
+    section_title(p, &pal, tr("当前提醒设置与重复规则", "Reminder Details & Repeat"), rx, &mut ry, cw);
+    if let Some(item) = items_snap.get(st.sel_reminder_idx) {
+        let time_s = format!("{:02}:{:02}", item.hour, item.minute);
+        value_box(p, st, "rem_edit_time", tr("提醒时间 (24h)", "Time (24h)"), &time_s, "12:00", rx, &mut ry, cw);
+        value_box(p, st, "rem_edit_name", tr("提醒名称", "Name"), &item.name, "吃饭 / 下班 / 开会", rx, &mut ry, cw);
+
+        // Quick preset chips
+        let mut px = rx;
+        let presets_snap = st.cfg.reminders.presets.clone();
+        for (pi, pname) in presets_snap.iter().take(5).enumerate() {
+            let bw = ((pname.chars().count() as f32) * 14.0 + 22.0).clamp(52.0, 96.0);
+            if px + bw > rx + cw {
+                break;
+            }
+            let active = item.name == *pname;
+            button_rect(p, st, &format!("rem_preset_pick_{}", pi), pname, active, px, ry, bw, 24.0);
+            px += bw + 6.0;
+        }
+        ry += 32.0;
+
+        section_title(p, &pal, tr("重复", "Repeat"), rx, &mut ry, cw);
+        let repeat_rows: &[(&str, &str, &str)] = &[
+            ("once", tr("仅一次", "Once"), ""),
+            ("daily", tr("每天", "Every Day"), ""),
+            (
+                "legal_workday",
+                tr("法定工作日", "Legal Workdays"),
+                tr("周一到周五（除法定节假日），以及调休上班日。", "Mon-Fri excluding statutory holidays, plus adjusted workdays."),
+            ),
+            (
+                "holiday_weekend",
+                tr("节假日及周末", "Holidays & Weekends"),
+                tr("法定节假日，以及周六和周日（除调休上班日）。", "Statutory holidays plus weekends excluding adjusted workdays."),
+            ),
+            ("alt_week", tr("单双休工作日", "Alternate Weekends"), ""),
+            ("shift", tr("轮班制工作日", "Shift Workdays"), ""),
+            ("custom", tr("自定义", "Custom"), ""),
+        ];
+
+        for &(code, title, desc) in repeat_rows {
+            let selected = item.repeat == code;
+            let row_h = if desc.is_empty() { 30.0 } else { 44.0 };
+            let rc = RectF::new(rx, ry, cw, row_h);
+            p.fill_rounded_rect(
+                rc.x,
+                rc.y,
+                rc.w,
+                rc.h,
+                6.0,
+                if selected { pal.accent.with_alpha(32) } else { pal.panel_sub },
+            );
+            p.draw_text(
+                title,
+                rc.x + 10.0,
+                rc.y + 4.0,
+                rc.w - 38.0,
+                20.0,
+                12.0,
+                if selected { FontWeight::SemiBold } else { FontWeight::Normal },
+                pal.text,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            if !desc.is_empty() {
+                p.draw_text(
+                    desc,
+                    rc.x + 10.0,
+                    rc.y + 22.0,
+                    rc.w - 38.0,
+                    18.0,
+                    10.0,
+                    FontWeight::Normal,
+                    pal.text_sub,
+                    TextAlign::Left,
+                    true,
+                    false,
+                );
+            }
+            // Radio ring on right
+            let rcx = rc.x + rc.w - 18.0;
+            let rcy = rc.y + row_h * 0.5;
+            if selected {
+                p.stroke_ellipse(rcx, rcy, 7.0, 7.0, Rgba::rgb(0xE1, 0x3A, 0x3A), 3.0);
+            } else {
+                p.stroke_ellipse(rcx, rcy, 7.0, 7.0, pal.panel_border, 1.5);
+            }
+            st.hits.push((HitControl::Click(format!("rem_rep_{}", code)), rc));
+            ry += row_h + 4.0;
+        }
+
+        if item.repeat == "alt_week" {
+            checkbox_row(
+                p,
+                st,
+                "rem_alt_odd",
+                tr("单周周六上班（不勾 = 双周周六上班）", "Work Saturday on odd ISO weeks"),
+                item.alt_week_odd,
+                rx,
+                &mut ry,
+                cw,
+            );
+        } else if item.repeat == "shift" {
+            button_rect(
+                p,
+                st,
+                "rem_shift_rule",
+                &format!(
+                    "{}: {} {} / {} {}  ▾",
+                    tr("轮班周期", "Shift Cycle"),
+                    item.shift_work_days.max(1),
+                    tr("天班", "work"),
+                    item.shift_rest_days.max(1),
+                    tr("天休", "rest")
+                ),
+                false,
+                rx,
+                ry,
+                cw,
+                26.0,
+            );
+            ry += 32.0;
+        } else if item.repeat == "custom" {
+            let wd_lbls = [
+                tr("一", "M"),
+                tr("二", "T"),
+                tr("三", "W"),
+                tr("四", "T"),
+                tr("五", "F"),
+                tr("六", "S"),
+                tr("日", "S"),
+            ];
+            let bw = ((cw - 30.0) / 7.0).max(28.0);
+            for (wi, wl) in wd_lbls.iter().enumerate() {
+                button_rect(
+                    p,
+                    st,
+                    &format!("rem_wd_{}", wi),
+                    wl,
+                    item.custom_days[wi],
+                    rx + (wi as f32) * (bw + 5.0),
+                    ry,
+                    bw,
+                    26.0,
+                );
+            }
+            ry += 32.0;
+        }
+    }
+
+    st.content_bottom_y = st.content_bottom_y.max(ly.max(ry) + st.scroll_y + 18.0);
 }
 
 fn draw_tab_data_about(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {

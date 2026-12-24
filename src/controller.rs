@@ -60,6 +60,8 @@ const WM_CTRL_FULLSCREEN_SHOT: u32 = WM_APP + 308;
 const WM_CTRL_OPEN_TRANSLATE: u32 = WM_APP + 309;
 const WM_CTRL_WAKE_SCREEN_OFF: u32 = WM_APP + 310;
 const WM_CTRL_TOGGLE_OVERLAY: u32 = WM_APP + 311;
+const WM_CTRL_REMINDER_COUNTDOWN: u32 = WM_APP + 312;
+const WM_CTRL_REMINDER_FIRE: u32 = WM_APP + 313;
 
 const TIMER_TEST_SCREEN_OFF: usize = 99;
 
@@ -386,6 +388,12 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         let _ = SetTimer(host_hwnd, TIMER_WEATHER_POLL, 1_800_000, None);
         let _ = SetTimer(host_hwnd, TIMER_SHUTDOWN_TICK, 5_000, None);
     }
+    do_services::reminders::start_worker(
+        Arc::clone(&cfg),
+        host_hwnd.0 as isize,
+        WM_CTRL_REMINDER_COUNTDOWN,
+        WM_CTRL_REMINDER_FIRE,
+    );
 
     diagnostics::startup_finish();
 
@@ -642,6 +650,27 @@ unsafe extern "system" fn host_wnd_proc(
             start_fullscreen_screenshot_action(st);
             return LRESULT(0);
         }
+        WM_CTRL_REMINDER_COUNTDOWN => {
+            st.overlay.repaint();
+            return LRESULT(0);
+        }
+        WM_CTRL_REMINDER_FIRE => {
+            st.overlay.repaint();
+            let (sound, theme) = {
+                let g = st.cfg.lock();
+                (g.reminders.sound_enabled, g.appearance.theme.clone())
+            };
+            let fired = do_services::reminders::take_pending_fired();
+            for item in fired {
+                let n = item.name;
+                let t = item.time_str;
+                let th = theme.clone();
+                thread::spawn(move || {
+                    dialogs::show_reminder_alarm_popup(&n, &t, sound, &th);
+                });
+            }
+            return LRESULT(0);
+        }
         WM_TIMER => {
             if wparam.0 == TIMER_TEST_SCREEN_OFF {
                 unsafe {
@@ -784,7 +813,8 @@ fn register_hotkeys(st: &ControllerState, cfg: &AppConfig) {
         if p.result == ParseResult::Ok {
             unsafe {
                 if RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(p.mods), p.vk).is_err() {
-                    diag::event(&format!("热键注册失败（可能冲突）: {} (id={})", spec, id));
+                    let cand = hotkeys::active_grabber_candidates();
+                    diag::event(&format!("热键注册失败（可能冲突）: {} (id={}) | {}", spec, id, cand));
                 }
             }
         }
@@ -825,7 +855,8 @@ fn register_hotkeys(st: &ControllerState, cfg: &AppConfig) {
             if p.result == ParseResult::Ok {
                 unsafe {
                     if RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(p.mods), p.vk).is_err() {
-                        diag::event(&format!("热键注册失败（可能冲突）: {} (id={})", spec, id));
+                        let cand = hotkeys::active_grabber_candidates();
+                        diag::event(&format!("热键注册失败（可能冲突）: {} (id={}) | {}", spec, id, cand));
                     }
                 }
             }
@@ -1020,6 +1051,26 @@ fn handle_overlay_action(st: &mut ControllerState, act: OverlayAction) {
         OverlayAction::ShowSearch => {
             if st.cfg.lock().search.enabled {
                 st.search.toggle();
+            }
+        }
+        OverlayAction::QuickReminder => {
+            let presets = st.cfg.lock().reminders.presets.clone();
+            if let Some((hrs, mins, name)) = dialogs::show_quick_reminder_dialog(&presets) {
+                let target_ts = chrono::Local::now().timestamp() + (hrs as i64) * 3600 + (mins as i64) * 60;
+                let mut g = st.cfg.lock();
+                g.reminders.enabled = true;
+                g.reminders.items.push(do_core::config::ReminderItem {
+                    id: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
+                    name,
+                    enabled: true,
+                    is_oneshot: true,
+                    target_ts,
+                    repeat: "once".to_string(),
+                    ..Default::default()
+                });
+                let _ = g.save(false);
+                drop(g);
+                st.overlay.repaint();
             }
         }
         OverlayAction::OpenCleaner => {
@@ -1766,6 +1817,7 @@ fn shutdown_clean(st: &mut ControllerState) {
     DoubleCtrlHook::stop();
     DesktopRightClick::stop();
     mem_trim::stop_sampler();
+    do_services::reminders::stop_worker();
     diagnostics::resource_watch_stop();
     diagnostics::stall_watch_stop();
     if let Some(ref fw) = st.folder_watch {

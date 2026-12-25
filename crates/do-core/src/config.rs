@@ -7,7 +7,43 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_VERSION: i32 = 30;
+pub const CURRENT_VERSION: i32 = 32;
+
+/// Display mode for files inside a desktop grid box or category tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxViewMode {
+    Tiles,
+    Preview,
+    Details,
+}
+
+impl BoxViewMode {
+    pub fn from_str_lossy(s: &str) -> Self {
+        if s.trim().eq_ignore_ascii_case("details") {
+            Self::Details
+        } else if s.trim().eq_ignore_ascii_case("preview") {
+            Self::Preview
+        } else {
+            Self::Tiles
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tiles => "tiles",
+            Self::Preview => "preview",
+            Self::Details => "details",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Tiles => Self::Preview,
+            Self::Preview => Self::Details,
+            Self::Details => Self::Tiles,
+        }
+    }
+}
 pub const MAX_HISTORY: usize = 10;
 pub const MAX_NTP_RECORDS: usize = 30;
 
@@ -2772,6 +2808,7 @@ pub fn default_boxes() -> Vec<BoxSpec> {
             id: "images".to_string(),
             name: "图片".to_string(),
             kind: "images".to_string(),
+            view: "preview".to_string(),
             ..Default::default()
         },
         BoxSpec {
@@ -3227,6 +3264,19 @@ impl AppConfig {
                 }
             }
         }
+        if self.version < 32 {
+            // One-time migration: default built-in "images" category tab to image preview mode
+            // (covers legacy `"small_icon"` / `"tiles"` / empty defaults in configs <= v31)
+            for img_box in self
+                .boxes
+                .iter_mut()
+                .filter(|b| !b.is_pin_box() && (b.id == "images" || b.kind == "images"))
+            {
+                if BoxViewMode::from_str_lossy(&img_box.view) == BoxViewMode::Tiles {
+                    img_box.view = "preview".to_string();
+                }
+            }
+        }
         self.version = CURRENT_VERSION;
 
         // 4. Value clamps & validations
@@ -3479,22 +3529,38 @@ impl AppConfig {
         self.appearance.item_view.as_str()
     }
 
-    /// Returns `true` when the target box or active category tab uses `"details"` view.
-    pub fn box_view_is_details(&self, bid: &str) -> bool {
-        self.box_view_str(bid).trim().eq_ignore_ascii_case("details")
+    /// Returns the active [`BoxViewMode`] for a box or active category tab.
+    pub fn box_view_mode(&self, bid: &str) -> BoxViewMode {
+        BoxViewMode::from_str_lossy(self.box_view_str(bid))
     }
 
-    /// Sets the view mode (`"details"` or `"tiles"`) on a specific box or active category tab.
-    pub fn set_box_view(&mut self, bid: &str, details: bool) {
+    /// Returns `true` when the target box or active category tab uses `"details"` view.
+    pub fn box_view_is_details(&self, bid: &str) -> bool {
+        self.box_view_mode(bid) == BoxViewMode::Details
+    }
+
+    /// Sets the [`BoxViewMode`] on a specific box or active category tab.
+    pub fn set_box_view_mode(&mut self, bid: &str, mode: BoxViewMode) {
         let target_id = if bid == "merged" {
             self.merged.active_tab.clone()
         } else {
             bid.to_string()
         };
-        let mode = if details { "details" } else { "tiles" };
         if let Some(b) = self.boxes.iter_mut().find(|b| b.id == target_id) {
-            b.view = mode.to_string();
+            b.view = mode.as_str().to_string();
         }
+    }
+
+    /// Sets the view mode (`"details"` or `"tiles"`) on a specific box or active category tab.
+    pub fn set_box_view(&mut self, bid: &str, details: bool) {
+        self.set_box_view_mode(
+            bid,
+            if details {
+                BoxViewMode::Details
+            } else {
+                BoxViewMode::Tiles
+            },
+        );
     }
 
     pub fn effective_backup_dir(&self) -> PathBuf {
@@ -3972,5 +4038,66 @@ mod tests {
         assert!((cfg.monitor.margin_x - 16.0).abs() < 1e-6);
         assert!((cfg.monitor.margin_y - 20.0).abs() < 1e-6);
         assert_eq!(notes.get("n1"), Some(&(0.88, 0.45)));
+    }
+
+    #[test]
+    fn images_tab_defaults_and_migrates_to_preview_mode() {
+        let fresh = AppConfig::defaults();
+        assert_eq!(
+            fresh
+                .boxes
+                .iter()
+                .find(|b| !b.is_pin_box() && b.id == "images")
+                .map(|b| b.view.as_str()),
+            Some("preview")
+        );
+
+        let mut legacy = AppConfig::defaults();
+        legacy.version = 30;
+        if let Some(img) = legacy.boxes.iter_mut().find(|b| !b.is_pin_box() && b.id == "images") {
+            img.view = "small_icon".to_string();
+        }
+        legacy.canonicalize();
+        assert_eq!(legacy.version, CURRENT_VERSION);
+        assert_eq!(
+            legacy
+                .boxes
+                .iter()
+                .find(|b| !b.is_pin_box() && b.id == "images")
+                .map(|b| b.view.as_str()),
+            Some("preview")
+        );
+
+        let mut v31_tiles = AppConfig::defaults();
+        v31_tiles.version = 31;
+        if let Some(img) = v31_tiles.boxes.iter_mut().find(|b| !b.is_pin_box() && b.id == "images") {
+            img.view = "tiles".to_string();
+        }
+        v31_tiles.canonicalize();
+        assert_eq!(v31_tiles.version, CURRENT_VERSION);
+        assert_eq!(
+            v31_tiles
+                .boxes
+                .iter()
+                .find(|b| !b.is_pin_box() && b.id == "images")
+                .map(|b| b.view.as_str()),
+            Some("preview")
+        );
+
+        // Explicit details preference on an older config is preserved across migration
+        let mut custom = AppConfig::defaults();
+        custom.version = 31;
+        if let Some(img) = custom.boxes.iter_mut().find(|b| !b.is_pin_box() && b.id == "images") {
+            img.view = "details".to_string();
+        }
+        custom.canonicalize();
+        assert_eq!(
+            custom
+                .boxes
+                .iter()
+                .find(|b| !b.is_pin_box() && b.id == "images")
+                .map(|b| b.view.as_str()),
+            Some("details")
+        );
     }
 }

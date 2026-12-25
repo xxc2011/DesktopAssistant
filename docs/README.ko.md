@@ -1,6 +1,6 @@
 <div align="center">
 
-# Desktop Assistant (Rust Edition · v2.4.22)
+# Desktop Assistant (Rust Edition · v2.4.23)
 
 **순수 Rust + Win32 + Direct2D + WinRT로 제작된 약 9.5 MB 단일 포터블 실행 파일. 광고·원격 수집 없이 100% 로컬 개인정보를 보호하는 올인원 Windows 데스크톱 유틸리티입니다.**
 

@@ -31,6 +31,16 @@ pub const IMAGE_EXTS: &[&str] = &[
     ".nef", ".arw", ".dds", ".emf", ".wmf", ".apng",
 ];
 
+/// Returns `true` if `path` has an image file extension listed in [`IMAGE_EXTS`].
+pub fn is_image_file_path(path: &str) -> bool {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| format!(".{}", s.to_ascii_lowercase()));
+    ext.as_deref()
+        .map_or(false, |e| IMAGE_EXTS.iter().any(|&k| k == e))
+}
+
 pub const ARCHIVE_EXTS: &[&str] = &[
     ".zip", ".zipx", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst",
     ".lz", ".lzma", ".cab", ".arj", ".lzh", ".lha", ".ace", ".z", ".iso", ".img", ".001", ".r00",

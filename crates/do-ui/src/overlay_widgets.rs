@@ -1,7 +1,7 @@
 use crate::d2d::{measure_text, FontWeight, Painter, TextAlign};
 use chrono::{Datelike, Duration, Local, NaiveDate};
-use do_core::config::{AppConfig, BoxSpec, MetricStyle, MonitorGroup, MonitorMetricMeta};
-use do_core::desktop_model::DesktopItem;
+use do_core::config::{AppConfig, BoxSpec, BoxViewMode, MetricStyle, MonitorGroup, MonitorMetricMeta};
+use do_core::desktop_model::{is_image_file_path, DesktopItem};
 use do_core::i18n::{self, tr};
 use do_core::note_store::NoteItem;
 use do_core::palette::{self, AdaptiveColors, Palette, Rgba};
@@ -177,7 +177,11 @@ pub const DETAILS_HEADER_H: f32 = 22.0;
 pub const DETAILS_ROW_H: f32 = 26.0;
 
 pub fn is_details_view(item_view: &str) -> bool {
-    item_view.trim().eq_ignore_ascii_case("details")
+    BoxViewMode::from_str_lossy(item_view) == BoxViewMode::Details
+}
+
+pub fn view_mode_from_str(item_view: &str) -> BoxViewMode {
+    BoxViewMode::from_str_lossy(item_view)
 }
 
 pub fn format_item_size(size: u64, is_dir: bool) -> String {
@@ -228,6 +232,15 @@ pub fn tile_metrics(icon_size: i32, icon_scale: f64) -> (f32, f32, f32) {
     (min_w, max_w, tile_h)
 }
 
+/// Returns `(min_card_w, thumb_box_h, total_card_h)` for `BoxViewMode::Preview`.
+pub fn preview_tile_metrics(icon_size: i32, icon_scale: f64) -> (f32, f32, f32) {
+    let icon = effective_icon_px(icon_size, icon_scale);
+    let thumb_h = (icon + 42.0).clamp(74.0, 136.0);
+    let min_w = (thumb_h + 24.0).clamp(98.0, 156.0);
+    let card_h = thumb_h + 32.0;
+    (min_w, thumb_h, card_h)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compute_box_geometry(
     spec: &BoxSpec,
@@ -243,7 +256,52 @@ pub fn compute_box_geometry(
     rolled: bool,
     details_mode: bool,
 ) -> (f32, f32, usize, f32) {
-    let (tile_min_w, _tile_max_w, tile_h) = tile_metrics(icon_size, icon_scale);
+    let mode = if details_mode {
+        BoxViewMode::Details
+    } else {
+        BoxViewMode::Tiles
+    };
+    compute_box_geometry_for_mode(
+        spec,
+        is_merged,
+        tabs,
+        items,
+        icon_size,
+        icon_scale,
+        gap_x,
+        gap_y,
+        screen_w,
+        screen_h,
+        rolled,
+        mode,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_box_geometry_for_mode(
+    spec: &BoxSpec,
+    is_merged: bool,
+    tabs: &[&BoxSpec],
+    items: &[DesktopItem],
+    icon_size: i32,
+    icon_scale: f64,
+    gap_x: f32,
+    gap_y: f32,
+    screen_w: f32,
+    screen_h: f32,
+    rolled: bool,
+    view_mode: BoxViewMode,
+) -> (f32, f32, usize, f32) {
+    let (tile_min_w, tile_h) = match view_mode {
+        BoxViewMode::Preview => {
+            let (mw, _, ch) = preview_tile_metrics(icon_size, icon_scale);
+            (mw, ch)
+        }
+        _ => {
+            let (mw, _, th) = tile_metrics(icon_size, icon_scale);
+            (mw, th)
+        }
+    };
     let has_tabs = is_merged && tabs.len() > 1;
     let tab_area_h = if has_tabs { BOX_TAB_H + 6.0 } else { 0.0 };
 
@@ -258,14 +316,14 @@ pub fn compute_box_geometry(
             .sum::<f32>()
             + BOX_PAD * 2.0;
         width = items_need.max(tabs_need).max(200.0).min(screen_w * 0.50);
-        if details_mode {
+        if view_mode == BoxViewMode::Details {
             width = width.max(360.0).min(screen_w * 0.52);
         }
     } else {
         width = width.clamp(if is_merged { 200.0 } else { 140.0 }, screen_w * 0.85);
     }
 
-    let (cols, row_h, row_gap, header_extra_h, rows) = if details_mode {
+    let (cols, row_h, row_gap, header_extra_h, rows) = if view_mode == BoxViewMode::Details {
         let hdr_h = if items.is_empty() { 0.0 } else { DETAILS_HEADER_H + 2.0 };
         (1usize, DETAILS_ROW_H, 0.0f32, hdr_h, items.len().max(1))
     } else {
@@ -330,8 +388,8 @@ pub fn draw_grid_box(
     let icon_scale = cfg.appearance.icon_scale;
     let gap_x = cfg.appearance.icon_gap_x.clamp(0, 32) as f32;
     let gap_y = cfg.appearance.icon_gap_y.clamp(0, 32) as f32;
-    let details_mode = cfg.box_view_is_details(if is_merged { "merged" } else { &spec.id });
-    let (w, h, cols, max_scroll) = compute_box_geometry(
+    let view_mode = cfg.box_view_mode(if is_merged { "merged" } else { &spec.id });
+    let (w, h, cols, max_scroll) = compute_box_geometry_for_mode(
         spec,
         is_merged,
         tabs,
@@ -343,7 +401,7 @@ pub fn draw_grid_box(
         screen_w,
         screen_h,
         state.rolled,
-        details_mode,
+        view_mode,
     );
     let x = ((spec.x_ratio as f32) * screen_w).clamp(0.0, (screen_w - w).max(0.0));
     let y = if spec.autohide && !spec.locked {
@@ -399,7 +457,7 @@ pub fn draw_grid_box(
         } else {
             fg.with_alpha(210)
         };
-        draw_title_btn_icon(p, kind, rc, col, active, spec.collapsed, spec.locked);
+        draw_title_btn_icon(p, kind, rc, col, active, view_mode, spec.collapsed, spec.locked);
         state.title_btns.push((kind, rc, dimmed));
         *bx -= btn_sz + 3.0;
     };
@@ -407,7 +465,7 @@ pub fn draw_grid_box(
     add_btn(&mut bx, TitleBtnKind::Fold, spec.collapsed, false);
     add_btn(&mut bx, TitleBtnKind::Dock, spec.autohide, spec.locked);
     add_btn(&mut bx, TitleBtnKind::Lock, spec.locked, false);
-    add_btn(&mut bx, TitleBtnKind::ViewMode, details_mode, false);
+    add_btn(&mut bx, TitleBtnKind::ViewMode, view_mode != BoxViewMode::Tiles, false);
     add_btn(&mut bx, TitleBtnKind::QuickReminder, false, false);
     add_btn(&mut bx, TitleBtnKind::Cleaner, false, false);
     if cfg.search.enabled {
@@ -531,7 +589,7 @@ pub fn draw_grid_box(
             true,
             true,
         );
-    } else if details_mode {
+    } else if view_mode == BoxViewMode::Details {
         draw_details_items(p, pal, items, state, view_x, view_y, view_w, view_h, fg, sub, glow);
 
         // Subtle, ultra-thin scroll indicator only while actively scrolling
@@ -541,6 +599,94 @@ pub fn draw_grid_box(
             let total_h = rows_h + state.max_scroll;
             let thumb_h = ((rows_h / total_h) * rows_h).clamp(20.0, rows_h);
             let thumb_y = rows_y + (state.scroll_y / state.max_scroll) * (rows_h - thumb_h);
+            let a = (state.scroll_pip_alpha * 90.0).clamp(0.0, 96.0) as u8;
+            p.fill_rounded_rect(x + w - 4.5, thumb_y, 2.5, thumb_h, 1.25, pal.accent.with_alpha(a));
+        }
+    } else if view_mode == BoxViewMode::Preview {
+        let (_, thumb_h, card_h) = preview_tile_metrics(icon_size, icon_scale);
+        let col_w = (view_w - ((cols - 1) as f32) * gap_x) / (cols as f32);
+        let icon_f = effective_icon_px(icon_size, icon_scale);
+
+        p.push_clip(view_x - 2.0, view_y, view_w + 4.0, view_h);
+        for (idx, item) in items.iter().enumerate() {
+            let r = idx / cols;
+            let c = idx % cols;
+            let tx = view_x + (c as f32) * (col_w + gap_x);
+            let ty = view_y + (r as f32) * (card_h + gap_y) - state.scroll_y;
+            if ty + card_h < view_y || ty > view_y + view_h {
+                continue;
+            }
+            let rc = RectF::new(tx, ty, col_w, card_h);
+            state.tile_rects.push((idx, rc));
+
+            let is_sel = state.selected_paths.contains(&item.path.to_ascii_lowercase());
+            let is_hov = state.hovered_tile == Some(idx);
+            if is_sel {
+                p.fill_rounded_rect(tx, ty, col_w, card_h, 7.0, pal.accent.with_alpha(58));
+                p.stroke_rounded_rect(tx, ty, col_w, card_h, 7.0, pal.accent.with_alpha(190), 1.0, false);
+            } else if is_hov {
+                p.fill_rounded_rect(tx, ty, col_w, card_h, 7.0, pal.row_hover.with_alpha(110));
+            }
+
+            let frame_x = tx + 5.0;
+            let frame_y = ty + 4.0;
+            let frame_w = (col_w - 10.0).max(24.0);
+            let frame_h = thumb_h;
+
+            p.fill_rounded_rect(frame_x, frame_y, frame_w, frame_h, 6.0, pal.panel_sub.with_alpha(90));
+            if !item.missing && is_image_file_path(&item.path) {
+                if let Some(thumb) = icons::try_cached_thumb(&item.path) {
+                    let scale = (frame_w / thumb.width.max(1) as f32)
+                        .min(frame_h / thumb.height.max(1) as f32);
+                    let dw = (thumb.width as f32 * scale).max(12.0);
+                    let dh = (thumb.height as f32 * scale).max(12.0);
+                    let dx = frame_x + (frame_w - dw) * 0.5;
+                    let dy = frame_y + (frame_h - dh) * 0.5;
+                    p.draw_bgra_bitmap(dx, dy, dw, dh, thumb.width, thumb.height, &thumb.bgra, 1.0);
+                    p.stroke_rounded_rect(dx, dy, dw, dh, 3.0, sub.with_alpha(110), 1.0, false);
+                } else {
+                    let fallback_ic = icon_f.min(frame_h * 0.65);
+                    let ix = frame_x + (frame_w - fallback_ic) * 0.5;
+                    let iy = frame_y + (frame_h - fallback_ic) * 0.5;
+                    draw_box_item_icon(p, pal, item, ix, iy, fallback_ic, sub);
+                }
+            } else {
+                let fallback_ic = icon_f.min(frame_h * 0.70);
+                let ix = frame_x + (frame_w - fallback_ic) * 0.5;
+                let iy = frame_y + (frame_h - fallback_ic) * 0.5;
+                draw_box_item_icon(p, pal, item, ix, iy, fallback_ic, sub);
+            }
+            p.stroke_rounded_rect(frame_x, frame_y, frame_w, frame_h, 6.0, sub.with_alpha(65), 0.85, false);
+
+            let label_y = frame_y + frame_h + 3.0;
+            let label_h = (card_h - frame_h - 8.0).max(20.0);
+            let label_fg = if item.missing { fg.with_alpha(120) } else { fg };
+            p.draw_glow_text(
+                &item.display_name,
+                tx + 3.0,
+                label_y,
+                col_w - 6.0,
+                label_h,
+                11.0,
+                FontWeight::Normal,
+                label_fg,
+                glow,
+                TextAlign::Center,
+                true,
+                false,
+            );
+        }
+
+        if let Some(m) = state.marquee {
+            p.fill_rect(m.x, m.y, m.w, m.h, pal.accent.with_alpha(45));
+            p.stroke_rounded_rect(m.x, m.y, m.w, m.h, 2.0, pal.accent.with_alpha(200), 1.0, false);
+        }
+        p.pop_clip();
+
+        if state.max_scroll > 1.0 && state.scroll_pip_alpha > 0.02 {
+            let total_h = view_h + state.max_scroll;
+            let thumb_h = ((view_h / total_h) * view_h).clamp(20.0, view_h);
+            let thumb_y = view_y + (state.scroll_y / state.max_scroll) * (view_h - thumb_h);
             let a = (state.scroll_pip_alpha * 90.0).clamp(0.0, 96.0) as u8;
             p.fill_rounded_rect(x + w - 4.5, thumb_y, 2.5, thumb_h, 1.25, pal.accent.with_alpha(a));
         }
@@ -625,6 +771,7 @@ fn draw_title_btn_icon(
     rc: RectF,
     col: Rgba,
     active: bool,
+    view_mode: BoxViewMode,
     collapsed: bool,
     locked: bool,
 ) {
@@ -689,18 +836,37 @@ fn draw_title_btn_icon(
             }
         }
         TitleBtnKind::ViewMode => {
-            if active {
-                // Details list icon (3 rows)
-                for dy in [-3.4f32, 0.0, 3.4] {
-                    p.fill_rounded_rect(cx - 4.4, cy + dy - 0.8, 1.8, 1.6, 0.6, col);
-                    p.draw_line(cx - 1.4, cy + dy, cx + 4.4, cy + dy, col, 1.45);
+            match view_mode {
+                BoxViewMode::Details => {
+                    // Details list icon (3 rows)
+                    for dy in [-3.4f32, 0.0, 3.4] {
+                        p.fill_rounded_rect(cx - 4.4, cy + dy - 0.8, 1.8, 1.6, 0.6, col);
+                        p.draw_line(cx - 1.4, cy + dy, cx + 4.4, cy + dy, col, 1.45);
+                    }
                 }
-            } else {
-                // Tiles 2x2 grid icon
-                p.stroke_rounded_rect(cx - 4.4, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
-                p.stroke_rounded_rect(cx + 0.8, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
-                p.stroke_rounded_rect(cx - 4.4, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
-                p.stroke_rounded_rect(cx + 0.8, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
+                BoxViewMode::Preview => {
+                    // Picture frame icon (rounded frame + sun + landscape)
+                    p.stroke_rounded_rect(cx - 4.6, cy - 4.0, 9.2, 8.0, 1.4, col, 1.35, false);
+                    p.fill_ellipse(cx - 2.0, cy - 1.6, 1.0, 1.0, col);
+                    p.draw_polyline(
+                        &[
+                            (cx - 3.6, cy + 2.6),
+                            (cx - 0.8, cy - 0.2),
+                            (cx + 1.0, cy + 1.4),
+                            (cx + 2.4, cy + 0.0),
+                            (cx + 3.8, cy + 2.6),
+                        ],
+                        col,
+                        1.25,
+                    );
+                }
+                BoxViewMode::Tiles => {
+                    // Tiles 2x2 grid icon
+                    p.stroke_rounded_rect(cx - 4.4, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
+                    p.stroke_rounded_rect(cx + 0.8, cy - 4.4, 3.6, 3.6, 0.8, col, 1.3, false);
+                    p.stroke_rounded_rect(cx - 4.4, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
+                    p.stroke_rounded_rect(cx + 0.8, cy + 0.8, 3.6, 3.6, 0.8, col, 1.3, false);
+                }
             }
         }
         TitleBtnKind::QuickReminder => {
@@ -3509,6 +3675,48 @@ mod tests {
         // When screen is completely covered, try_find_non_overlapping_box_pos returns None
         let full_screen = vec![RectF::new(0.0, 0.0, 1920.0, 1040.0)];
         assert!(try_find_non_overlapping_box_pos(260.0, 240.0, wa, &full_screen).is_none());
+    }
+
+    #[test]
+    fn preview_view_metrics_and_geometry() {
+        assert_eq!(view_mode_from_str("preview"), BoxViewMode::Preview);
+        let (pw, th, ch) = preview_tile_metrics(32, 1.0);
+        let (tw, _, tile_h) = tile_metrics(32, 1.0);
+        assert!(pw > tw);
+        assert!(ch > tile_h);
+        assert!(th >= 74.0);
+
+        let mut spec = BoxSpec::default();
+        spec.view = "preview".to_string();
+        spec.width = 460.0;
+        let items: Vec<DesktopItem> = (0..6)
+            .map(|i| DesktopItem {
+                path: format!("C:\\Users\\test\\Desktop\\pic_{i}.jpg"),
+                name: format!("pic_{i}.jpg"),
+                display_name: format!("pic_{i}"),
+                ext: "jpg".to_string(),
+                is_dir: false,
+                size: 1024,
+                mtime: chrono::Local::now(),
+                missing: false,
+            })
+            .collect();
+        let (_w, h, cols, _max_scroll) = compute_box_geometry_for_mode(
+            &spec,
+            false,
+            &[],
+            &items,
+            32,
+            1.0,
+            6.0,
+            8.0,
+            1920.0,
+            1080.0,
+            false,
+            BoxViewMode::Preview,
+        );
+        assert!(cols >= 2);
+        assert!(h > ch);
     }
 }
 

@@ -246,10 +246,7 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
             LPARAM(0),
         );
     });
-    let mut watch_dirs = vec![desktop_model::user_desktop_dir()];
-    if cfg.lock().rules.include_public_desktop {
-        watch_dirs.push(desktop_model::public_desktop_dir());
-    }
+    let watch_dirs = collect_watch_dirs(&cfg.lock());
     fw.sync(&watch_dirs);
 
     let mut st = Box::new(ControllerState {
@@ -1391,6 +1388,25 @@ fn new_note_action(st: &mut ControllerState) {
             }
         }
     }
+}
+
+fn collect_watch_dirs(cfg: &AppConfig) -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![desktop_model::user_desktop_dir()];
+    if cfg.rules.include_public_desktop {
+        dirs.push(desktop_model::public_desktop_dir());
+    }
+    for b in &cfg.boxes {
+        if let Some(ref pins) = b.pins {
+            for p in pins {
+                if let Some(parent) = std::path::Path::new(p).parent() {
+                    if parent.exists() && !dirs.iter().any(|d| d == parent) && dirs.len() < 48 {
+                        dirs.push(parent.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    dirs
 }
 
 fn new_pin_box_action(st: &mut ControllerState) {

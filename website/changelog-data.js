@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.22",
+    version: "v2.4.23",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.23.exe",
+    titleZh: "新增「图片预览」真缩略图视图（「图片」页签自动启用） · 修复 Win11 跨盘符复制/剪切粘贴异常",
+    titleEn: "Image Preview Thumbnail View Mode (Auto-Enabled for Pictures) & Win11 Cross-Drive Copy/Cut Fix",
+    itemsZh: [
+      "新增「图片预览」视图模式：格子标题栏切换按钮支持「平铺 → 图片预览 → 详细信息」三态循环切换，格子右键「查看」与「设置 → 分类页签 / 独立格子」同步支持三选一，内置「图片」分类页签默认及升级均自动切换为图片预览。",
+      "真实图片缩略图异步渲染：优先调用 Windows Shell 缩略图服务（支持 PNG/JPG/WEBP/HEIC/AVIF/SVG 等及 EXIF 方向矫正），并内置纯 Rust 解码回退，保留原图宽高比展示圆角图片卡片。",
+      "修复 Win11 下跨盘符复制/剪切失败（GitHub #1）：为格子内系统右键菜单补全 OLE 初始化、延长菜单宿主生命周期并执行 OleFlushClipboard() 与 Preferred DropEffect 校验，解决跨盘到 D 盘找不到「粘贴」或剪切误变为复制及独立格子残留问题。"
+    ],
+    itemsEn: [
+      "Image Preview View Mode: Title-bar view toggle now cycles Tiles → Image Preview → Details; context menu and Settings (Categories & Custom Boxes) support all three modes, and the built-in Pictures tab automatically defaults/migrates to Image Preview.",
+      "Async Real Thumbnail Rendering: Extracts real aspect-ratio-preserved thumbnails via Windows Shell Thumbnail Provider (supporting PNG/JPG/WEBP/HEIC/AVIF/SVG and EXIF orientation) with image-crate fallback.",
+      "Fixed Win11 Cross-Drive Copy/Cut (GitHub #1): Added OLE initialization, proper InvokeCommand host lifetime, OleFlushClipboard() persistence for CF_HDROP + Preferred DropEffect, and Pin Box auto-pruning with FolderWatch directory monitoring."
+    ]
+  },
+  {
+    version: "v2.4.22",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.22.exe",
     titleZh: "桌面格子与全部分区新建格子新增「电脑清理大师」与「搜索」标题栏快捷图标",
     titleEn: "Quick Cleaner & Search Title-Bar Icons Across Desktop Box and All Custom Boxes",

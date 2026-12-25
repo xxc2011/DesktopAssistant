@@ -16,8 +16,8 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBU
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHCreateItemInKnownFolder, SHGetFileInfoW,
-    KF_FLAG_DEFAULT, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
-    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    KF_FLAG_DEFAULT, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SIIGBF,
+    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DrawIconEx, GetIconInfo, DI_NORMAL, HICON, ICONINFO,
@@ -34,6 +34,11 @@ pub struct CachedIcon {
 static ICON_CACHE: Lazy<Mutex<HashMap<String, Arc<CachedIcon>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static IN_FLIGHT: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+static THUMB_CACHE: Lazy<Mutex<HashMap<String, Option<Arc<CachedIcon>>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+static THUMB_IN_FLIGHT: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+
+pub const THUMB_MAX_PX: i32 = 160;
 
 type StaJob = Box<dyn FnOnce() + Send + 'static>;
 
@@ -67,6 +72,110 @@ fn cache_key(path: &str, is_dir: bool) -> String {
 
 pub fn try_cached(path: &str, is_dir: bool) -> Option<Arc<CachedIcon>> {
     ICON_CACHE.lock().get(&cache_key(path, is_dir)).cloned()
+}
+
+fn thumb_cache_key(path: &str) -> String {
+    path.to_ascii_lowercase()
+}
+
+/// Returns a cached image thumbnail if already extracted, or `None` if pending/unavailable.
+pub fn try_cached_thumb(path: &str) -> Option<Arc<CachedIcon>> {
+    THUMB_CACHE
+        .lock()
+        .get(&thumb_cache_key(path))
+        .and_then(|opt| opt.clone())
+}
+
+/// Schedules asynchronous thumbnail extraction for an image file and invokes `on_ready` when ready.
+pub fn request_thumb_async<F>(path: String, on_ready: F)
+where
+    F: FnOnce(Arc<CachedIcon>) + Send + 'static,
+{
+    let key = thumb_cache_key(&path);
+    {
+        let cache = THUMB_CACHE.lock();
+        if let Some(entry) = cache.get(&key) {
+            if let Some(hit) = entry.clone() {
+                drop(cache);
+                on_ready(hit);
+            }
+            return;
+        }
+    }
+    {
+        let mut inflight = THUMB_IN_FLIGHT.lock();
+        if !inflight.insert(key.clone()) {
+            return;
+        }
+    }
+    let _ = STA_QUEUE.send(Box::new(move || {
+        let thumb = extract_thumb_2tier(&path);
+        THUMB_IN_FLIGHT.lock().remove(&key);
+        let arc = thumb.map(Arc::new);
+        THUMB_CACHE.lock().insert(key, arc.clone());
+        if let Some(hit) = arc {
+            on_ready(hit);
+        }
+    }));
+}
+
+/// Synchronously extracts (and caches) a real image thumbnail preserving aspect ratio.
+pub fn extract_thumb_sync(path: &str) -> Option<Arc<CachedIcon>> {
+    let key = thumb_cache_key(path);
+    if let Some(entry) = THUMB_CACHE.lock().get(&key) {
+        return entry.clone();
+    }
+    let (tx, rx) = mpsc::channel();
+    let p = path.to_string();
+    let _ = STA_QUEUE.send(Box::new(move || {
+        let _ = tx.send(extract_thumb_2tier(&p));
+    }));
+    let thumb = rx.recv().ok().flatten().map(Arc::new);
+    THUMB_CACHE.lock().insert(key, thumb.clone());
+    thumb
+}
+
+fn extract_thumb_2tier(path: &str) -> Option<CachedIcon> {
+    // Primary: Windows Shell thumbnail provider (supports JPG/PNG/WEBP/HEIC/AVIF/SVG/RAW + EXIF rotation)
+    if let Some(mut ic) =
+        extract_shell_image_factory_flags(path, THUMB_MAX_PX, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+    {
+        // Some Shell thumbnail providers return BGRX with alpha == 0 everywhere; force opaque alpha.
+        if ic.bgra.chunks_exact(4).all(|p| p[3] == 0) {
+            for p in ic.bgra.chunks_exact_mut(4) {
+                p[3] = 255;
+            }
+        }
+        if !is_blank(&ic.bgra) {
+            return Some(ic);
+        }
+    }
+    // Fallback: direct image crate decoding (covers headless/sandbox environments and extra formats)
+    extract_image_crate_thumb(path, THUMB_MAX_PX as u32).filter(|i| !is_blank(&i.bgra))
+}
+
+fn extract_image_crate_thumb(path: &str, max_dim: u32) -> Option<CachedIcon> {
+    let img = image::open(path).ok()?;
+    let thumb = img.thumbnail(max_dim.max(32), max_dim.max(32));
+    let rgba = thumb.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let raw = rgba.into_raw();
+    let mut bgra = Vec::with_capacity(raw.len());
+    for p in raw.chunks_exact(4) {
+        let a = p[3] as u16;
+        let b = ((p[2] as u16 * a) / 255) as u8;
+        let g = ((p[1] as u16 * a) / 255) as u8;
+        let r = ((p[0] as u16 * a) / 255) as u8;
+        bgra.extend_from_slice(&[b, g, r, p[3]]);
+    }
+    Some(CachedIcon {
+        width: w,
+        height: h,
+        bgra,
+    })
 }
 
 pub fn request_async<F>(path: String, is_dir: bool, on_ready: F)
@@ -149,12 +258,20 @@ fn extract_known_folder_image_factory(
 }
 
 fn extract_shell_image_factory(path: &str, size: i32) -> Option<CachedIcon> {
+    extract_shell_image_factory_flags(path, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+}
+
+fn extract_shell_image_factory_flags(
+    path: &str,
+    size: i32,
+    flags: SIIGBF,
+) -> Option<CachedIcon> {
     unsafe {
         let wide = to_wide(path);
         let factory: IShellItemImageFactory =
             SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
         let hbmp = factory
-            .GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .GetImage(SIZE { cx: size, cy: size }, flags)
             .ok()?;
         let res = hbitmap_to_bgra(hbmp);
         let _ = DeleteObject(hbmp);
@@ -352,5 +469,26 @@ mod tests {
             assert!(ic.width >= 16 && ic.height >= 16);
             assert!(!is_blank(&ic.bgra), "blank icon for {}", item.display_name);
         }
+    }
+
+    #[test]
+    fn image_thumbnail_preserves_aspect_ratio_and_non_blank() {
+        let tmp_dir = std::env::temp_dir().join("da_thumb_test");
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let img_path = tmp_dir.join("wide_sample.png");
+        let buf = image::RgbaImage::from_fn(240, 120, |x, _y| {
+            if x < 120 {
+                image::Rgba([0x25, 0x63, 0xEB, 255])
+            } else {
+                image::Rgba([0xF5, 0x9E, 0x0B, 255])
+            }
+        });
+        buf.save(&img_path).expect("save sample png");
+        let pstr = img_path.to_string_lossy().into_owned();
+        let ic = extract_thumb_sync(&pstr).expect("extract image thumb");
+        assert!(ic.width > ic.height, "expected 2:1 aspect ratio, got {}x{}", ic.width, ic.height);
+        assert!(ic.width >= 32 && ic.width <= 512, "unexpected width {}", ic.width);
+        assert!(!is_blank(&ic.bgra));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

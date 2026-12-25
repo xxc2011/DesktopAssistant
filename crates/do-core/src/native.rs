@@ -30,10 +30,14 @@ use windows::Win32::System::Com::{
     IEnumSTATDATA, COINIT_APARTMENTTHREADED, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
     TYMED_HGLOBAL,
 };
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
+};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY,
-    DROPEFFECT_LINK, DROPEFFECT_MOVE,
+    DoDragDrop, IDropSource, IDropSource_Impl, OleFlushClipboard, OleInitialize, DROPEFFECT,
+    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -57,9 +61,10 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IContextMenu, IContextMenu2, IContextMenu3, IShellFolder, SHBindToParent, SHFileOperationW,
     SHCreateStdEnumFmtEtc, SHGetDesktopFolder, SHGetKnownFolderIDList, SHGetKnownFolderPath,
-    SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW, CMF_NORMAL, CMINVOKECOMMANDINFO, DROPFILES,
-    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE, KF_FLAG_DEFAULT, SEE_MASK_IDLIST,
-    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
+    SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW, CMF_CANRENAME,
+    CMF_EXPLORE, CMF_NORMAL, CMINVOKECOMMANDINFO, DROPFILES, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FO_DELETE, GCS_VERBA, GCS_VERBW, KF_FLAG_DEFAULT, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST,
+    SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CallNextHookEx, CreatePopupMenu,
@@ -1859,6 +1864,7 @@ pub fn show_shell_context_menu(
         return Ok(None);
     }
     unsafe {
+        let _ = OleInitialize(None);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
 
         // Group check: all paths share parent directory?
@@ -1907,8 +1913,19 @@ pub fn show_shell_context_menu(
             anyhow::bail!("无法绑定 Shell 目录");
         };
 
-        let ctx: IContextMenu = sf.GetUIObjectOf(HWND::default(), &child_pidls, None)?;
-        let custom_clicked = run_shell_context_menu(&ctx, screen_x, screen_y, custom_items)?;
+        let host = create_shell_menu_host()?;
+        let ctx: IContextMenu = match sf.GetUIObjectOf(host, &child_pidls, None) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = DestroyWindow(host);
+                for p in abs_pidls {
+                    CoTaskMemFree(Some(p as *const _));
+                }
+                return Err(e.into());
+            }
+        };
+        let custom_clicked =
+            run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, custom_items, Some(paths))?;
 
         for p in abs_pidls {
             CoTaskMemFree(Some(p as *const _));
@@ -1927,6 +1944,7 @@ pub fn show_shell_background_menu(
     screen_y: i32,
 ) -> anyhow::Result<()> {
     unsafe {
+        let _ = OleInitialize(None);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let host = create_shell_menu_host()?;
         let desktop_sf = SHGetDesktopFolder()?;
@@ -1957,7 +1975,7 @@ pub fn show_shell_background_menu(
                 return Err(e.into());
             }
         };
-        let _ = run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, &[])?;
+        let _ = run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, &[], None)?;
         Ok(())
     }
 }
@@ -1989,14 +2007,39 @@ unsafe fn create_shell_menu_host() -> anyhow::Result<HWND> {
     Ok(host)
 }
 
-unsafe fn run_shell_context_menu(
-    ctx: &IContextMenu,
-    screen_x: i32,
-    screen_y: i32,
-    custom_items: &[ShellCustomItem],
-) -> anyhow::Result<Option<u32>> {
-    let host = create_shell_menu_host()?;
-    run_shell_context_menu_with_host(host, ctx, screen_x, screen_y, custom_items)
+unsafe fn query_menu_verb(ctx: &IContextMenu, verb_id: usize) -> String {
+    let mut wbuf = [0u16; 128];
+    if ctx
+        .GetCommandString(
+            verb_id,
+            GCS_VERBW,
+            None,
+            windows::core::PSTR(wbuf.as_mut_ptr() as *mut u8),
+            wbuf.len() as u32,
+        )
+        .is_ok()
+    {
+        let nul = wbuf.iter().position(|&c| c == 0).unwrap_or(wbuf.len());
+        let s = String::from_utf16_lossy(&wbuf[..nul]).trim().to_ascii_lowercase();
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    let mut abuf = [0u8; 128];
+    if ctx
+        .GetCommandString(
+            verb_id,
+            GCS_VERBA,
+            None,
+            windows::core::PSTR(abuf.as_mut_ptr()),
+            abuf.len() as u32,
+        )
+        .is_ok()
+    {
+        let nul = abuf.iter().position(|&c| c == 0).unwrap_or(abuf.len());
+        return String::from_utf8_lossy(&abuf[..nul]).trim().to_ascii_lowercase();
+    }
+    String::new()
 }
 
 unsafe fn run_shell_context_menu_with_host(
@@ -2005,9 +2048,16 @@ unsafe fn run_shell_context_menu_with_host(
     screen_x: i32,
     screen_y: i32,
     custom_items: &[ShellCustomItem],
+    selected_paths: Option<&[String]>,
 ) -> anyhow::Result<Option<u32>> {
     let hmenu = CreatePopupMenu()?;
-    ctx.QueryContextMenu(hmenu, 0, ID_CMD_FIRST, ID_CMD_LAST, CMF_NORMAL)?;
+    ctx.QueryContextMenu(
+        hmenu,
+        0,
+        ID_CMD_FIRST,
+        ID_CMD_LAST,
+        CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME,
+    )?;
 
     if !custom_items.is_empty() {
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -2040,26 +2090,48 @@ unsafe fn run_shell_context_menu_with_host(
 
     ACTIVE_CTX2.store(0, Ordering::SeqCst);
     ACTIVE_CTX3.store(0, Ordering::SeqCst);
-    let _ = DestroyWindow(host);
-    let _ = DestroyMenu(hmenu);
-    if !prev_fg.0.is_null() {
-        let _ = SetForegroundWindow(prev_fg);
-    }
 
     let mut custom_clicked = None;
     if cmd >= ID_CUSTOM_BASE {
         custom_clicked = Some(cmd);
     } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd) {
         let verb_id = (cmd - ID_CMD_FIRST) as usize;
+        let verb = query_menu_verb(ctx, verb_id);
         let ici = CMINVOKECOMMANDINFO {
             cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd: host,
             lpVerb: windows::core::PCSTR(verb_id as *const u8),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
         if let Err(e) = ctx.InvokeCommand(&ici) {
-            diag::error(&format!("ShellContextMenu InvokeCommand 失败: {}", e));
+            diag::error(&format!("ShellContextMenu InvokeCommand 失败 (verb={}): {}", verb, e));
         }
+
+        // Flush OLE clipboard while host + ctx are still alive, and verify/repair CF_HDROP +
+        // Preferred DropEffect (1 = Copy, 2 = Move/Cut) so cross-drive Paste into D:\ always
+        // appears in Explorer and Cut actually moves instead of copying.
+        if verb == "copy" || verb == "cut" {
+            let _ = OleFlushClipboard();
+            let is_cut = verb == "cut";
+            if let Some(paths) = selected_paths {
+                let (has_hdrop, eff) = read_clipboard_file_state();
+                let effect_ok = if is_cut {
+                    eff == Some(DROPEFFECT_MOVE.0)
+                } else {
+                    eff != Some(DROPEFFECT_MOVE.0)
+                };
+                if !has_hdrop || !effect_ok {
+                    let _ = set_clipboard_files(paths, is_cut);
+                }
+            }
+        }
+    }
+
+    let _ = DestroyWindow(host);
+    let _ = DestroyMenu(hmenu);
+    if !prev_fg.0.is_null() {
+        let _ = SetForegroundWindow(prev_fg);
     }
 
     Ok(custom_clicked)
@@ -2268,6 +2340,32 @@ mod tests {
             true,
         ));
     }
+
+    #[test]
+    fn set_clipboard_files_writes_hdrop_and_preferred_drop_effect() {
+        let tmp = std::env::temp_dir().join(format!("da_clip_test_{}.txt", std::process::id()));
+        std::fs::write(&tmp, b"clipboard-test").unwrap();
+        let path_str = tmp.to_string_lossy().to_string();
+
+        assert!(super::set_clipboard_files(&[path_str.clone()], true));
+        let (has_drop_cut, eff_cut) = super::read_clipboard_file_state();
+        assert!(has_drop_cut);
+        assert_eq!(eff_cut, Some(super::DROPEFFECT_MOVE.0));
+
+        assert!(super::set_clipboard_files(&[path_str], false));
+        let (has_drop_copy, eff_copy) = super::read_clipboard_file_state();
+        assert!(has_drop_copy);
+        assert_eq!(eff_copy, Some(super::DROPEFFECT_COPY.0));
+
+        // Clear synthetic test data from global clipboard
+        unsafe {
+            if super::OpenClipboard(super::HWND::default()).is_ok() {
+                let _ = super::EmptyClipboard();
+                let _ = super::CloseClipboard();
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 #[implement(IDropSource)]
@@ -2451,5 +2549,125 @@ pub fn start_file_drag_drop(paths: &[String]) -> bool {
         );
         let _ = hr;
         hr == DRAGDROP_S_DROP || effect.0 != 0
+    }
+}
+
+fn build_utf16_multi_sz(paths: &[String]) -> Option<Vec<u16>> {
+    let valid: Vec<&str> = paths
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.starts_with("::{") && Path::new(s).exists())
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    let mut utf16_multi_sz: Vec<u16> = Vec::new();
+    for p in valid {
+        utf16_multi_sz.extend(p.encode_utf16());
+        utf16_multi_sz.push(0);
+    }
+    utf16_multi_sz.push(0);
+    Some(utf16_multi_sz)
+}
+
+fn alloc_hdrop_hglobal(utf16_multi_sz: &[u16]) -> windows::core::Result<HGLOBAL> {
+    let drop_sz = std::mem::size_of::<DROPFILES>();
+    let data_bytes = utf16_multi_sz.len() * std::mem::size_of::<u16>();
+    let total = drop_sz + data_bytes;
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total)?;
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            return Err(windows::core::Error::from_win32());
+        }
+        let df = ptr as *mut DROPFILES;
+        (*df).pFiles = drop_sz as u32;
+        (*df).pt = POINT { x: 0, y: 0 };
+        (*df).fNC = BOOL(0);
+        (*df).fWide = BOOL(1);
+        std::ptr::copy_nonoverlapping(
+            utf16_multi_sz.as_ptr() as *const u8,
+            ptr.add(drop_sz),
+            data_bytes,
+        );
+        let _ = GlobalUnlock(hmem);
+        Ok(hmem)
+    }
+}
+
+fn preferred_drop_effect_format() -> u32 {
+    let name = to_wide("Preferred DropEffect");
+    unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) }
+}
+
+/// Reads current `(has_cf_hdrop, preferred_drop_effect)` from the Windows clipboard.
+pub fn read_clipboard_file_state() -> (bool, Option<u32>) {
+    unsafe {
+        let has_hdrop = IsClipboardFormatAvailable(CF_HDROP_FMT as u32).is_ok();
+        let cf_eff = preferred_drop_effect_format();
+        let mut eff = None;
+        if cf_eff != 0 && IsClipboardFormatAvailable(cf_eff).is_ok() {
+            for _ in 0..5 {
+                if OpenClipboard(HWND::default()).is_ok() {
+                    if let Ok(h) = GetClipboardData(cf_eff) {
+                        let hg = HGLOBAL(h.0);
+                        let p = GlobalLock(hg) as *const u32;
+                        if !p.is_null() {
+                            eff = Some(*p);
+                            let _ = GlobalUnlock(hg);
+                        }
+                    }
+                    let _ = CloseClipboard();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        (has_hdrop, eff)
+    }
+}
+
+/// Writes `paths` to the Windows clipboard using standard Explorer `CF_HDROP` +
+/// `"Preferred DropEffect"` (`DROPEFFECT_COPY = 1` or `DROPEFFECT_MOVE = 2`).
+pub fn set_clipboard_files(paths: &[String], is_cut: bool) -> bool {
+    let Some(multi) = build_utf16_multi_sz(paths) else {
+        return false;
+    };
+    let Ok(hdrop) = alloc_hdrop_hglobal(&multi) else {
+        return false;
+    };
+    let cf_eff = preferred_drop_effect_format();
+    let eff_val: u32 = if is_cut {
+        DROPEFFECT_MOVE.0
+    } else {
+        DROPEFFECT_COPY.0
+    };
+    unsafe {
+        let eff_mem = match GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+        let p_eff = GlobalLock(eff_mem) as *mut u32;
+        if p_eff.is_null() {
+            return false;
+        }
+        *p_eff = eff_val;
+        let _ = GlobalUnlock(eff_mem);
+
+        for _ in 0..10 {
+            if OpenClipboard(HWND::default()).is_ok() {
+                let _ = EmptyClipboard();
+                let ok_drop = SetClipboardData(CF_HDROP_FMT as u32, HANDLE(hdrop.0)).is_ok();
+                let ok_eff = if cf_eff != 0 {
+                    SetClipboardData(cf_eff, HANDLE(eff_mem.0)).is_ok()
+                } else {
+                    false
+                };
+                let _ = CloseClipboard();
+                return ok_drop && ok_eff;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        false
     }
 }

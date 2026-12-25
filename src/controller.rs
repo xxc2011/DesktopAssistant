@@ -1825,6 +1825,7 @@ fn show_tray_menu(st: &mut ControllerState) {
 }
 
 fn shutdown_clean(st: &mut ControllerState) {
+    native::flush_ole_clipboard();
     autoclicker::stop();
     let _ = native::set_native_icons_visible(true);
     st.monitor = None;

@@ -36,8 +36,8 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
 use windows::Win32::System::Ole::{
-    DoDragDrop, IDropSource, IDropSource_Impl, OleFlushClipboard, OleInitialize, DROPEFFECT,
-    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
+    DoDragDrop, IDropSource, IDropSource_Impl, OleFlushClipboard, OleGetClipboard, OleInitialize,
+    OleSetClipboard, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -2108,20 +2108,26 @@ unsafe fn run_shell_context_menu_with_host(
             diag::error(&format!("ShellContextMenu InvokeCommand 失败 (verb={}): {}", verb, e));
         }
 
-        // Flush OLE clipboard while host + ctx are still alive, and verify/repair CF_HDROP +
-        // Preferred DropEffect (1 = Copy, 2 = Move/Cut) so cross-drive Paste into D:\ always
-        // appears in Explorer and Cut actually moves instead of copying.
+        // Preserve the live Explorer Shell IDataObject on the clipboard so Explorer,
+        // Directory Opus, and other targets see Preferred DropEffect (1=Copy, 2=Move) and can
+        // report Performed DropEffect without any premature OleFlushClipboard teardown or
+        // OpenClipboard race wiping Shell IDList Array.
         if verb == "copy" || verb == "cut" {
-            let _ = OleFlushClipboard();
             let is_cut = verb == "cut";
             if let Some(paths) = selected_paths {
-                let (has_hdrop, eff) = read_clipboard_file_state();
-                let effect_ok = if is_cut {
-                    eff == Some(DROPEFFECT_MOVE.0)
+                let (has_hdrop, eff) = read_ole_clipboard_file_state();
+                let needs_repair = if !has_hdrop {
+                    true
+                } else if let Some(v) = eff {
+                    if is_cut {
+                        v != DROPEFFECT_MOVE.0
+                    } else {
+                        v == DROPEFFECT_MOVE.0
+                    }
                 } else {
-                    eff != Some(DROPEFFECT_MOVE.0)
+                    false
                 };
-                if !has_hdrop || !effect_ok {
+                if needs_repair {
                     let _ = set_clipboard_files(paths, is_cut);
                 }
             }
@@ -2359,12 +2365,112 @@ mod tests {
 
         // Clear synthetic test data from global clipboard
         unsafe {
+            let _ = super::OleSetClipboard(None);
             if super::OpenClipboard(super::HWND::default()).is_ok() {
                 let _ = super::EmptyClipboard();
                 let _ = super::CloseClipboard();
             }
         }
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn shell_cut_preserves_live_move_effect_and_moves_file_on_paste() {
+        use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+        use windows::Win32::System::Ole::OleInitialize;
+        use windows::Win32::UI::Shell::{
+            SHBindToParent, SHGetDesktopFolder, SHParseDisplayName, CMF_CANRENAME, CMF_EXPLORE,
+            CMF_NORMAL, CMINVOKECOMMANDINFO, IContextMenu, IShellFolder, Common::ITEMIDLIST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreatePopupMenu, DestroyMenu, DestroyWindow, GetMenuItemCount, GetMenuItemID,
+        };
+
+        let stamp = std::process::id();
+        let src_file = std::env::temp_dir().join(format!("da_live_cut_src_{stamp}.txt"));
+        let dst_dir = std::env::temp_dir().join(format!("da_live_cut_dst_{stamp}"));
+        let _ = std::fs::create_dir_all(&dst_dir);
+        std::fs::write(&src_file, b"cut-move-test").unwrap();
+        let path_str = src_file.to_string_lossy().to_string();
+
+        unsafe {
+            let _ = OleInitialize(None);
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let host = super::create_shell_menu_host().unwrap();
+            let wp = super::to_wide(&path_str);
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(super::PCWSTR(wp.as_ptr()), None, &mut pidl, 0, None).unwrap();
+            let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
+            let sf = SHBindToParent::<IShellFolder>(pidl, Some(&mut child)).unwrap();
+            let ctx: IContextMenu = sf.GetUIObjectOf(host, &[child as *const ITEMIDLIST], None).unwrap();
+            let hmenu = CreatePopupMenu().unwrap();
+            ctx.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME).unwrap();
+            let count = GetMenuItemCount(hmenu);
+            let cut_vid = (0..count)
+                .filter_map(|i| {
+                    let id = GetMenuItemID(hmenu, i);
+                    if id != u32::MAX && id >= 1 && id < 0x7FFF {
+                        let vid = (id - 1) as usize;
+                        (super::query_menu_verb(&ctx, vid) == "cut").then_some(vid)
+                    } else {
+                        None
+                    }
+                })
+                .next()
+                .expect("expected 'cut' verb in Shell context menu");
+
+            let ici = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                hwnd: host,
+                lpVerb: windows::core::PCSTR(cut_vid as *const u8),
+                nShow: 1,
+                ..Default::default()
+            };
+            ctx.InvokeCommand(&ici).expect("InvokeCommand cut");
+
+            let (has_hdrop, eff) = super::read_ole_clipboard_file_state();
+            assert!(has_hdrop);
+            assert_eq!(eff, Some(super::DROPEFFECT_MOVE.0));
+
+            let _ = DestroyWindow(host);
+            let _ = DestroyMenu(hmenu);
+            CoTaskMemFree(Some(pidl as *const _));
+
+            // Perform real Windows Shell Paste via destination background IContextMenu
+            let dst_w = super::to_wide(&dst_dir.to_string_lossy());
+            let desktop_sf = SHGetDesktopFolder().unwrap();
+            let mut dst_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(super::PCWSTR(dst_w.as_ptr()), None, &mut dst_pidl, 0, None).unwrap();
+            let dst_sf: IShellFolder = desktop_sf.BindToObject(dst_pidl, None).unwrap();
+            let dst_host = super::create_shell_menu_host().unwrap();
+            let bg_ctx: IContextMenu = dst_sf.CreateViewObject(dst_host).unwrap();
+            let bg_menu = CreatePopupMenu().unwrap();
+            bg_ctx.QueryContextMenu(bg_menu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXPLORE).unwrap();
+            let paste_verb = std::ffi::CString::new("paste").unwrap();
+            let p_ici = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                hwnd: dst_host,
+                lpVerb: windows::core::PCSTR(paste_verb.as_ptr() as *const u8),
+                nShow: 1,
+                ..Default::default()
+            };
+            bg_ctx.InvokeCommand(&p_ici).expect("InvokeCommand paste");
+            let _ = DestroyWindow(dst_host);
+            let _ = DestroyMenu(bg_menu);
+            CoTaskMemFree(Some(dst_pidl as *const _));
+
+            let _ = super::OleSetClipboard(None);
+            if super::OpenClipboard(super::HWND::default()).is_ok() {
+                let _ = super::EmptyClipboard();
+                let _ = super::CloseClipboard();
+            }
+        }
+
+        let moved_dst = dst_dir.join(src_file.file_name().unwrap());
+        assert!(!src_file.exists(), "source file should have been moved away");
+        assert!(moved_dst.exists(), "destination file should exist after move");
+        let _ = std::fs::remove_dir_all(&dst_dir);
+        let _ = std::fs::remove_file(&src_file);
     }
 }
 
@@ -2395,36 +2501,29 @@ impl IDropSource_Impl for FileDropSource_Impl {
 #[implement(IDataObject)]
 struct FileDropDataObject {
     utf16_multi_sz: Vec<u16>,
+    preferred_drop_effect: Option<u32>,
 }
 
 impl FileDropDataObject {
     fn build_hdrop(&self) -> windows::core::Result<HGLOBAL> {
-        let drop_sz = std::mem::size_of::<DROPFILES>();
-        let data_bytes = self.utf16_multi_sz.len() * std::mem::size_of::<u16>();
-        let total = drop_sz + data_bytes;
-        unsafe {
-            let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total)?;
-            let ptr = GlobalLock(hmem) as *mut u8;
-            if ptr.is_null() {
-                return Err(windows::core::Error::from_win32());
-            }
-            let df = ptr as *mut DROPFILES;
-            (*df).pFiles = drop_sz as u32;
-            (*df).pt = POINT { x: 0, y: 0 };
-            (*df).fNC = BOOL(0);
-            (*df).fWide = BOOL(1);
-            std::ptr::copy_nonoverlapping(
-                self.utf16_multi_sz.as_ptr() as *const u8,
-                ptr.add(drop_sz),
-                data_bytes,
-            );
-            let _ = GlobalUnlock(hmem);
-            Ok(hmem)
-        }
+        alloc_hdrop_hglobal(&self.utf16_multi_sz)
     }
 }
 
 const CF_HDROP_FMT: u16 = 15;
+
+fn alloc_dword_hglobal(val: u32) -> windows::core::Result<HGLOBAL> {
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, std::mem::size_of::<u32>())?;
+        let ptr = GlobalLock(hmem) as *mut u32;
+        if ptr.is_null() {
+            return Err(windows::core::Error::from_win32());
+        }
+        *ptr = val;
+        let _ = GlobalUnlock(hmem);
+        Ok(hmem)
+    }
+}
 
 impl IDataObject_Impl for FileDropDataObject_Impl {
     fn GetData(&self, pformatetcin: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
@@ -2432,15 +2531,29 @@ impl IDataObject_Impl for FileDropDataObject_Impl {
             return Err(DV_E_FORMATETC.into());
         }
         let fmt = unsafe { &*pformatetcin };
-        if fmt.cfFormat != CF_HDROP_FMT || (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
+        if (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
             return Err(DV_E_FORMATETC.into());
         }
-        let hmem = self.build_hdrop()?;
-        Ok(STGMEDIUM {
-            tymed: TYMED_HGLOBAL.0 as u32,
-            u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: hmem },
-            pUnkForRelease: std::mem::ManuallyDrop::new(None),
-        })
+        if fmt.cfFormat == CF_HDROP_FMT {
+            let hmem = self.build_hdrop()?;
+            return Ok(STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: hmem },
+                pUnkForRelease: std::mem::ManuallyDrop::new(None),
+            });
+        }
+        let cf_eff = preferred_drop_effect_format() as u16;
+        if let Some(eff) = self.preferred_drop_effect {
+            if cf_eff != 0 && fmt.cfFormat == cf_eff {
+                let hmem = alloc_dword_hglobal(eff)?;
+                return Ok(STGMEDIUM {
+                    tymed: TYMED_HGLOBAL.0 as u32,
+                    u: windows::Win32::System::Com::STGMEDIUM_0 { hGlobal: hmem },
+                    pUnkForRelease: std::mem::ManuallyDrop::new(None),
+                });
+            }
+        }
+        Err(DV_E_FORMATETC.into())
     }
 
     fn GetDataHere(
@@ -2456,7 +2569,14 @@ impl IDataObject_Impl for FileDropDataObject_Impl {
             return DV_E_FORMATETC;
         }
         let fmt = unsafe { &*pformatetc };
-        if fmt.cfFormat == CF_HDROP_FMT && (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) != 0 {
+        if (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
+            return DV_E_FORMATETC;
+        }
+        if fmt.cfFormat == CF_HDROP_FMT {
+            return S_OK;
+        }
+        let cf_eff = preferred_drop_effect_format() as u16;
+        if self.preferred_drop_effect.is_some() && cf_eff != 0 && fmt.cfFormat == cf_eff {
             S_OK
         } else {
             DV_E_FORMATETC
@@ -2482,20 +2602,30 @@ impl IDataObject_Impl for FileDropDataObject_Impl {
         _pmedium: *const STGMEDIUM,
         _frelease: BOOL,
     ) -> windows::core::Result<()> {
-        Err(E_NOTIMPL.into())
+        Ok(())
     }
 
     fn EnumFormatEtc(&self, dwdirection: u32) -> windows::core::Result<IEnumFORMATETC> {
         if dwdirection != DATADIR_GET.0 as u32 {
             return Err(E_NOTIMPL.into());
         }
-        let fmts = [FORMATETC {
+        let mut fmts = vec![FORMATETC {
             cfFormat: CF_HDROP_FMT,
             ptd: std::ptr::null_mut(),
             dwAspect: DVASPECT_CONTENT.0,
             lindex: -1,
             tymed: TYMED_HGLOBAL.0 as u32,
         }];
+        let cf_eff = preferred_drop_effect_format() as u16;
+        if self.preferred_drop_effect.is_some() && cf_eff != 0 {
+            fmts.push(FORMATETC {
+                cfFormat: cf_eff,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            });
+        }
         unsafe { SHCreateStdEnumFmtEtc(&fmts) }
     }
 
@@ -2538,7 +2668,11 @@ pub fn start_file_drag_drop(paths: &[String]) -> bool {
 
     unsafe {
         let _ = OleInitialize(None);
-        let data_obj: IDataObject = FileDropDataObject { utf16_multi_sz }.into();
+        let data_obj: IDataObject = FileDropDataObject {
+            utf16_multi_sz,
+            preferred_drop_effect: None,
+        }
+        .into();
         let drop_src: IDropSource = FileDropSource.into();
         let mut effect = DROPEFFECT(0);
         let hr = DoDragDrop(
@@ -2627,33 +2761,94 @@ pub fn read_clipboard_file_state() -> (bool, Option<u32>) {
     }
 }
 
-/// Writes `paths` to the Windows clipboard using standard Explorer `CF_HDROP` +
-/// `"Preferred DropEffect"` (`DROPEFFECT_COPY = 1` or `DROPEFFECT_MOVE = 2`).
+/// Flushes any live OLE clipboard data object rendered by this process before exit.
+pub fn flush_ole_clipboard() {
+    unsafe {
+        let _ = OleFlushClipboard();
+    }
+}
+
+/// Reads `(has_cf_hdrop, preferred_drop_effect)` via COM `OleGetClipboard` without
+/// calling `OpenClipboard`, avoiding lock contention with clipboard history / listeners.
+pub fn read_ole_clipboard_file_state() -> (bool, Option<u32>) {
+    unsafe {
+        let _ = OleInitialize(None);
+        let Ok(obj) = OleGetClipboard() else {
+            return read_clipboard_file_state();
+        };
+        let f_drop = FORMATETC {
+            cfFormat: CF_HDROP_FMT,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let has_hdrop = obj.QueryGetData(&f_drop).is_ok()
+            || IsClipboardFormatAvailable(CF_HDROP_FMT as u32).is_ok();
+
+        let mut eff = None;
+        let cf_eff = preferred_drop_effect_format();
+        if cf_eff != 0 {
+            let f_eff = FORMATETC {
+                cfFormat: cf_eff as u16,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            };
+            if let Ok(med) = obj.GetData(&f_eff) {
+                if (med.tymed & (TYMED_HGLOBAL.0 as u32)) != 0 {
+                    let hg = med.u.hGlobal;
+                    let p = GlobalLock(hg) as *const u32;
+                    if !p.is_null() {
+                        eff = Some(*p);
+                        let _ = GlobalUnlock(hg);
+                    }
+                }
+                let mut med = med;
+                windows::Win32::System::Ole::ReleaseStgMedium(&mut med);
+            }
+        }
+        if eff.is_none() {
+            let (win_drop, win_eff) = read_clipboard_file_state();
+            return (has_hdrop || win_drop, win_eff);
+        }
+        (has_hdrop, eff)
+    }
+}
+
+/// Writes `paths` to the Windows clipboard using an OLE `IDataObject` (`CF_HDROP` +
+/// `"Preferred DropEffect"` = `DROPEFFECT_COPY` or `DROPEFFECT_MOVE`), falling back to
+/// direct Win32 `SetClipboardData` if `OleSetClipboard` is unavailable.
 pub fn set_clipboard_files(paths: &[String], is_cut: bool) -> bool {
     let Some(multi) = build_utf16_multi_sz(paths) else {
         return false;
     };
-    let Ok(hdrop) = alloc_hdrop_hglobal(&multi) else {
-        return false;
-    };
-    let cf_eff = preferred_drop_effect_format();
     let eff_val: u32 = if is_cut {
         DROPEFFECT_MOVE.0
     } else {
         DROPEFFECT_COPY.0
     };
     unsafe {
-        let eff_mem = match GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) {
-            Ok(h) => h,
-            Err(_) => return false,
-        };
-        let p_eff = GlobalLock(eff_mem) as *mut u32;
-        if p_eff.is_null() {
-            return false;
+        let _ = OleInitialize(None);
+        let data_obj: IDataObject = FileDropDataObject {
+            utf16_multi_sz: multi.clone(),
+            preferred_drop_effect: Some(eff_val),
         }
-        *p_eff = eff_val;
-        let _ = GlobalUnlock(eff_mem);
+        .into();
+        if OleSetClipboard(&data_obj).is_ok() {
+            return true;
+        }
+    }
 
+    let Ok(hdrop) = alloc_hdrop_hglobal(&multi) else {
+        return false;
+    };
+    let cf_eff = preferred_drop_effect_format();
+    unsafe {
+        let Ok(eff_mem) = alloc_dword_hglobal(eff_val) else {
+            return false;
+        };
         for _ in 0..10 {
             if OpenClipboard(HWND::default()).is_ok() {
                 let _ = EmptyClipboard();

@@ -3,9 +3,24 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.23",
+    version: "v2.4.24",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.24.exe",
+    titleZh: "强化跨程序剪切粘贴兼容：保留原生 Shell 活体剪贴板对象与无锁 OleGetClipboard 校验",
+    titleEn: "Enhanced Cross-App Cut/Paste Compatibility: Live Shell IDataObject & Lock-Free OleGetClipboard",
+    itemsZh: [
+      "保留系统活体 IDataObject 剪贴板：不再在右键「复制 / 剪切」返回时提前调用 OleFlushClipboard()，完整保留 Explorer / 第三方文件管理器所需的 Shell IDList Array 与 Performed DropEffect 回写通道；仅在程序正常退出时持久化刷入系统剪贴板。",
+      "无锁剪贴板校验与 OLE 兜底：新增 read_ole_clipboard_file_state() 通过 COM OleGetClipboard 无锁读取校验状态，彻底避免 OpenClipboard 抢锁失败误清空 Shell 格式；备用路径同步升级为支持 CF_HDROP 与 Preferred DropEffect 的 FileDropDataObject。"
+    ],
+    itemsEn: [
+      "Preserved Live Shell IDataObject: Stopped calling OleFlushClipboard() prematurely right after Cut/Copy so Explorer and third-party file managers retain full Shell IDList Array and Performed DropEffect support; flushes cleanly on app shutdown.",
+      "Lock-Free Verification & OLE Fallback: Added OleGetClipboard-based state verification to eliminate OpenClipboard lock contention races, and upgraded fallback clipboard writes to register an OLE FileDropDataObject with Preferred DropEffect."
+    ]
+  },
+  {
+    version: "v2.4.23",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.23.exe",
     titleZh: "新增「图片预览」真缩略图视图（「图片」页签自动启用） · 修复 Win11 跨盘符复制/剪切粘贴异常",
     titleEn: "Image Preview Thumbnail View Mode (Auto-Enabled for Pictures) & Win11 Cross-Drive Copy/Cut Fix",

@@ -62,6 +62,7 @@ pub enum OverlayAction {
     StartScreenshot,
     StartFullscreenScreenshot,
     StartWindowScreenshot,
+    StartScrollScreenshot,
     WallpaperStep(i32), // -1 prev, +1 next, 0 random, 2 toggle pin
     MonitorConfigChanged,
     ElevateAsAdmin,

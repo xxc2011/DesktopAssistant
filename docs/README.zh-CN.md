@@ -1,6 +1,6 @@
 <div align="center">
 
-# 桌面助手 · Desktop Assistant (Rust Edition · v2.4.19)
+# 桌面助手 · Desktop Assistant (Rust Edition · v2.4.20)
 
 **纯正 Rust + Win32 + Direct2D + WinRT 原生打造 · 不到 10 MB 单文件绿色运行 · 零广告、零遥测、100% 本地隐私优先的 Windows 全能效率桌面。**
 

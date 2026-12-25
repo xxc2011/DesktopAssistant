@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-organizer"
-version = "2.4.19"
+version = "2.4.20"
 dependencies = [
  "anyhow",
  "chrono",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "do-core"
-version = "2.4.19"
+version = "2.4.20"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "do-search"
-version = "2.4.19"
+version = "2.4.20"
 dependencies = [
  "anyhow",
  "chrono",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "do-services"
-version = "2.4.19"
+version = "2.4.20"
 dependencies = [
  "anyhow",
  "base64",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "do-ui"
-version = "2.4.19"
+version = "2.4.20"
 dependencies = [
  "anyhow",
  "chrono",

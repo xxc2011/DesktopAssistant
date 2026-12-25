@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.19",
+    version: "v2.4.20",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.20.exe",
+    titleZh: "重磅新增「滚动长截屏」（默认 Ctrl+Alt+F9）· 吸顶导航栏与内嵌滚动条智能穿透拼接 · Direct2D 悬浮控制条",
+    titleEn: "Scrolling Long Screenshot (Ctrl+Alt+F9) · Sticky Header & Nested Scroll Resilient Stitching · Direct2D Control HUD",
+    itemsZh: [
+      "新增滚动长截屏：默认快捷键 Ctrl+Alt+F9（可在 设置 → 截图 中自定义与冲突检测，托盘菜单同步提供「滚动长截屏…」入口），框选区域后自动向下滚屏并实时拼接长图，最高支持 32,768 px。",
+      "抗干扰纵向拼接引擎：基于最长连续匹配带与水平修剪采样，自动穿透网页吸顶固定导航栏、固定渐变光晕与模拟区/侧栏等内嵌子滚动框（到底连判 3 帧静止后自动保存，不再提前误停）。",
+      "Direct2D 主题悬浮控制面板：在选区外自动停靠极简控制条，实时显示已拼接屏数与总尺寸，鼠标移入控制条自动暂停滚屏方便点击「完成保存 (Enter)」或「取消 (Esc)」。"
+    ],
+    itemsEn: [
+      "Scrolling Long Screenshot: Trigger via Ctrl+Alt+F9 (customizable with conflict detection in Settings → Screenshot) or tray menu; drag-select any scrollable region and automatically capture, scroll, and stitch up to 32,768 px tall.",
+      "Resilient Vertical Stitcher: Uses longest-contiguous-band matching and horizontally trimmed row verification to tolerate sticky navbars, fixed backdrop glow shifts, and nested overflow containers without premature stops.",
+      "Direct2D Theme-Matched HUD: Docks cleanly outside the selected region showing live frame count and stitched resolution, auto-pausing wheel scrolling on hover so Finish (Enter) or Cancel (Esc) clicks are effortless."
+    ]
+  },
+  {
+    version: "v2.4.19",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.19.exe",
     titleZh: "壁纸下载/NTP 对时零黑屏异步化 · 独立双击显隐桌面与图标（默认开启） · 新建提醒弹窗全面 Direct2D 主题化",
     titleEn: "Async Zero-Flash Wallpaper & NTP Actions · Independent Double-Click Desktop Toggle · Direct2D Quick Reminder Dialog",

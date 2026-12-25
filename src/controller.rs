@@ -73,6 +73,7 @@ const HK_NEW_BOX: i32 = 5;
 const HK_SCREENSHOT: i32 = 6;
 const HK_SCREENSHOT_FULL: i32 = 7;
 const HK_SCREENSHOT_WIN: i32 = 8;
+const HK_SCREENSHOT_SCROLL: i32 = 14;
 const HK_SCREEN_OFF: i32 = 11;
 const HK_BOSS_KEY: i32 = 12;
 const HK_TRANSLATE: i32 = 13;
@@ -792,6 +793,7 @@ fn unregister_all_hotkeys(hwnd: HWND) {
             HK_SCREENSHOT,
             HK_SCREENSHOT_FULL,
             HK_SCREENSHOT_WIN,
+            HK_SCREENSHOT_SCROLL,
             HK_SCREEN_OFF,
             HK_BOSS_KEY,
             HK_TRANSLATE,
@@ -831,6 +833,7 @@ fn register_hotkeys(st: &ControllerState, cfg: &AppConfig) {
         reg(HK_SCREENSHOT, &cfg.screenshot.hotkey);
         reg(HK_SCREENSHOT_FULL, &cfg.screenshot.fullscreen_hotkey);
         reg(HK_SCREENSHOT_WIN, &cfg.screenshot.window_hotkey);
+        reg(HK_SCREENSHOT_SCROLL, &cfg.screenshot.scroll_hotkey);
     }
     hotkeys::FullscreenShotHook::update_hotkey(
         cfg.screenshot.enabled,
@@ -945,6 +948,7 @@ fn handle_hotkey(st: &mut ControllerState, id: i32) {
         HK_SCREENSHOT => start_screenshot_action(st),
         HK_SCREENSHOT_FULL => start_fullscreen_screenshot_action(st),
         HK_SCREENSHOT_WIN => start_window_screenshot_action(st),
+        HK_SCREENSHOT_SCROLL => start_scroll_screenshot_action(st),
         HK_SCREEN_OFF => {
             unsafe {
                 let _ = KillTimer(st.host_hwnd, TIMER_TEST_SCREEN_OFF);
@@ -1084,6 +1088,7 @@ fn handle_overlay_action(st: &mut ControllerState, act: OverlayAction) {
         OverlayAction::StartScreenshot => start_screenshot_action(st),
         OverlayAction::StartFullscreenScreenshot => start_fullscreen_screenshot_action(st),
         OverlayAction::StartWindowScreenshot => start_window_screenshot_action(st),
+        OverlayAction::StartScrollScreenshot => start_scroll_screenshot_action(st),
         OverlayAction::WallpaperStep(code) => handle_wallpaper_step(st, code),
         OverlayAction::MonitorConfigChanged => {
             let cfg = st.cfg.lock().clone();
@@ -1339,6 +1344,23 @@ fn start_window_screenshot_action(st: &mut ControllerState) {
     }
     st.screenshot_open = true;
     let _ = screenshot_window::run_window_screenshot(&scfg);
+    st.screenshot_open = false;
+    mem_trim::trim_working_set();
+}
+
+fn start_scroll_screenshot_action(st: &mut ControllerState) {
+    if st.screenshot_open {
+        return;
+    }
+    let (scfg, theme) = {
+        let g = st.cfg.lock();
+        (g.screenshot.clone(), g.appearance.theme.clone())
+    };
+    if !scfg.enabled {
+        return;
+    }
+    st.screenshot_open = true;
+    let _ = screenshot_window::run_scroll_screenshot(&scfg, &theme);
     st.screenshot_open = false;
     mem_trim::trim_working_set();
 }
@@ -1646,6 +1668,7 @@ fn show_tray_menu(st: &mut ControllerState) {
         entries.push(MenuEntry::item(9005, tr("区域截图…", "Region Screenshot…")));
         entries.push(MenuEntry::item(9022, tr("全屏截图", "Fullscreen Screenshot")));
         entries.push(MenuEntry::item(9024, tr("窗口截图（智能识别）", "Window Screenshot (Smart)")));
+        entries.push(MenuEntry::item(9029, tr("滚动长截屏…", "Scrolling Screenshot…")));
     }
     entries.push(MenuEntry::checked(9006, tr("资源监控面板", "Resource Monitor"), cfg.monitor.enabled));
     if diagnostics::is_elevated() || monitor::sensor_client_try_fresh().is_some() {
@@ -1712,6 +1735,7 @@ fn show_tray_menu(st: &mut ControllerState) {
             9005 => start_screenshot_action(st),
             9022 => start_fullscreen_screenshot_action(st),
             9024 => start_window_screenshot_action(st),
+            9029 => start_scroll_screenshot_action(st),
             9006 => {
                 {
                     let mut g = st.cfg.lock();

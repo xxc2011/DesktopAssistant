@@ -284,6 +284,471 @@ fn capture_screen_dxgi() -> Result<CapturedScreen> {
     }
 }
 
+/// Captures a specific screen-coordinate rectangle `(x, y, width, height)` in
+/// top-down BGRA32 format using GDI `BitBlt` (ideal for fast scrolling capture).
+pub fn capture_region_bgra(x: i32, y: i32, width: u32, height: u32) -> Result<Vec<u8>> {
+    if width == 0 || height == 0 {
+        bail!("无效的截图区域尺寸");
+    }
+    let w = width as i32;
+    let h = height as i32;
+    unsafe {
+        let screen_dc = GetDC(HWND::default());
+        if screen_dc.is_invalid() {
+            bail!("GetDC 失败");
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let hbmp = CreateCompatibleBitmap(screen_dc, w, h);
+        let old = SelectObject(mem_dc, hbmp);
+        let _ = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY);
+
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; (width as usize) * (height as usize) * 4];
+        GetDIBits(
+            mem_dc,
+            hbmp,
+            0,
+            height,
+            Some(bgra.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        for chunk in bgra.chunks_exact_mut(4) {
+            chunk[3] = 255;
+        }
+
+        SelectObject(mem_dc, old);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(HWND::default(), screen_dc);
+        Ok(bgra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollOverlap {
+    Identical,
+    Matched { overlap_rows: u32, delta_y: u32 },
+    NoMatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollStepOutcome {
+    Identical,
+    Appended { delta_y: u32, total_height: u32 },
+    NoOverlap,
+    MaxHeightReached,
+}
+
+const ROW_SIG_SAMPLES: usize = 16;
+
+fn scroll_interior_x_range(width: u32) -> (u32, u32) {
+    if width < 48 {
+        return (0, width);
+    }
+    let left = (width / 25).min(16);
+    let right_margin = (width / 16).max(20).min(width / 3);
+    let right = width.saturating_sub(right_margin);
+    if right > left + 8 {
+        (left, right)
+    } else {
+        (0, width)
+    }
+}
+
+fn build_row_signatures(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    x_start: u32,
+    x_end: u32,
+) -> (Vec<[u8; ROW_SIG_SAMPLES * 3]>, Vec<u16>) {
+    let h = height as usize;
+    let stride = (width as usize) * 4;
+    let span = (x_end - x_start).max(1);
+    let mut sigs = Vec::with_capacity(h);
+    let mut detail = vec![0u16; h];
+    let mut lumas = [0i32; ROW_SIG_SAMPLES];
+
+    for y in 0..h {
+        let row_off = y * stride;
+        let mut sig = [0u8; ROW_SIG_SAMPLES * 3];
+        let mut h_grad = 0u32;
+        for s in 0..ROW_SIG_SAMPLES {
+            let px_x = x_start + ((s as u32 * 2 + 1) * span) / ((ROW_SIG_SAMPLES as u32) * 2);
+            let idx = row_off + (px_x.min(width - 1) as usize) * 4;
+            let b = bgra[idx];
+            let g = bgra[idx + 1];
+            let r = bgra[idx + 2];
+            sig[s * 3] = b;
+            sig[s * 3 + 1] = g;
+            sig[s * 3 + 2] = r;
+            let luma = (r as i32 + g as i32 * 2 + b as i32) / 4;
+            lumas[s] = luma;
+            if s > 0 {
+                h_grad += (luma - lumas[s - 1]).unsigned_abs();
+            }
+        }
+        detail[y] = h_grad.min(u16::MAX as u32) as u16;
+        sigs.push(sig);
+    }
+    for y in 1..h {
+        let mut v_grad = 0u32;
+        for k in 0..(ROW_SIG_SAMPLES * 3) {
+            v_grad += (sigs[y][k] as i32 - sigs[y - 1][k] as i32).unsigned_abs();
+        }
+        detail[y] = detail[y].saturating_add((v_grad / 3).min(u16::MAX as u32) as u16);
+    }
+    (sigs, detail)
+}
+
+fn full_sig_row_diff(a: &[u8; ROW_SIG_SAMPLES * 3], b: &[u8; ROW_SIG_SAMPLES * 3]) -> f32 {
+    let mut sum = 0u32;
+    for k in 0..(ROW_SIG_SAMPLES * 3) {
+        sum += (a[k] as i32 - b[k] as i32).unsigned_abs();
+    }
+    sum as f32 / (ROW_SIG_SAMPLES * 3) as f32
+}
+
+fn trimmed_sig_row_diff(a: &[u8; ROW_SIG_SAMPLES * 3], b: &[u8; ROW_SIG_SAMPLES * 3]) -> f32 {
+    let mut cols = [0u16; ROW_SIG_SAMPLES];
+    for s in 0..ROW_SIG_SAMPLES {
+        let i = s * 3;
+        cols[s] = (a[i] as i32 - b[i] as i32).unsigned_abs() as u16
+            + (a[i + 1] as i32 - b[i + 1] as i32).unsigned_abs() as u16
+            + (a[i + 2] as i32 - b[i + 2] as i32).unsigned_abs() as u16;
+    }
+    cols.sort_unstable();
+    // Average the best 11 of 16 horizontal samples (~69% of interior row width) so localized
+    // sub-scroll widgets, hover tooltips, or animated badges do not break whole-page alignment.
+    const KEEP: usize = 11;
+    let sum: u32 = cols[..KEEP].iter().map(|&v| v as u32).sum();
+    sum as f32 / (KEEP * 3) as f32
+}
+
+fn exact_band_trimmed_mae(
+    prev: &[u8],
+    curr: &[u8],
+    width: u32,
+    x_start: u32,
+    x_end: u32,
+    dy: u32,
+    band_start: u32,
+    band_end: u32,
+) -> f32 {
+    let y0 = (band_start + 2).min(band_end.saturating_sub(1));
+    let y1 = band_end.saturating_sub(2).max(y0 + 1);
+    let step_y = ((y1 - y0) / 48).max(1);
+    let span_x = (x_end - x_start).max(1);
+    let step_x = (span_x / 48).max(1);
+    let stride = (width as usize) * 4;
+
+    let mut row_maes = Vec::with_capacity(56);
+    let mut r = y0;
+    while r < y1 {
+        let p_off = ((r + dy) as usize) * stride;
+        let c_off = (r as usize) * stride;
+        let mut col_errs = [0u16; 56];
+        let mut n = 0usize;
+        let mut x = x_start;
+        while x < x_end && n < col_errs.len() {
+            let px = (x as usize) * 4;
+            let pi = p_off + px;
+            let ci = c_off + px;
+            col_errs[n] = (prev[pi] as i32 - curr[ci] as i32).unsigned_abs() as u16
+                + (prev[pi + 1] as i32 - curr[ci + 1] as i32).unsigned_abs() as u16
+                + (prev[pi + 2] as i32 - curr[ci + 2] as i32).unsigned_abs() as u16;
+            n += 1;
+            x += step_x;
+        }
+        if n > 0 {
+            let slice = &mut col_errs[..n];
+            slice.sort_unstable();
+            let keep = ((n * 70) / 100).max(1);
+            let sum: u32 = slice[..keep].iter().map(|&v| v as u32).sum();
+            row_maes.push(sum as f32 / (keep * 3) as f32);
+        }
+        r += step_y;
+    }
+    if row_maes.is_empty() {
+        return 255.0;
+    }
+    row_maes.sort_by(|a, b| a.total_cmp(b));
+    let keep_rows = ((row_maes.len() * 80) / 100).max(1);
+    row_maes[..keep_rows].iter().sum::<f32>() / keep_rows as f32
+}
+
+/// Detects vertical scroll offset (`curr` scrolled down relative to `prev`) inside
+/// top-down BGRA32 buffers of size `(width, height)`.
+/// Handles tall `position: sticky` headers/footers, fixed background glow shifts,
+/// edge scrollbars, and partial inner sub-scroll widgets by finding the strongest
+/// contiguous matching band across interior horizontal samples.
+pub fn find_vertical_overlap(prev: &[u8], curr: &[u8], width: u32, height: u32) -> ScrollOverlap {
+    let expected = (width as usize) * (height as usize) * 4;
+    if width < 4 || height < 12 || prev.len() < expected || curr.len() < expected {
+        return ScrollOverlap::NoMatch;
+    }
+
+    let (x_start, x_end) = scroll_interior_x_range(width);
+    let (p_sigs, p_detail) = build_row_signatures(prev, width, height, x_start, x_end);
+    let (c_sigs, c_detail) = build_row_signatures(curr, width, height, x_start, x_end);
+
+    // Check identical (dy == 0) across ALL interior columns so a scrolling nested
+    // sub-container (like .sim-list) is never mistaken for page-bottom standstill.
+    let h_us = height as usize;
+    let id_y0 = h_us / 20;
+    let id_y1 = (h_us - id_y0).max(id_y0 + 1);
+    let mut id_sum = 0.0f32;
+    let mut id_good = 0usize;
+    let id_cnt = id_y1 - id_y0;
+    for y in id_y0..id_y1 {
+        let d = full_sig_row_diff(&p_sigs[y], &c_sigs[y]);
+        id_sum += d;
+        if d <= 3.0 {
+            id_good += 1;
+        }
+    }
+    if id_cnt > 0 && (id_sum / id_cnt as f32) <= 1.5 && id_good * 100 >= id_cnt * 96 {
+        return ScrollOverlap::Identical;
+    }
+
+    let min_overlap = (height / 8).clamp(24, 72).min(height - 2);
+    let max_dy = height - min_overlap;
+    let min_band_rows = (min_overlap / 2).clamp(16, 48) as usize;
+
+    #[derive(Clone, Copy)]
+    struct Cand {
+        dy: u32,
+        band_start: u32,
+        band_end: u32,
+        tex_matched: u32,
+        neg_mae_fixed: i64,
+        overlap: u32,
+    }
+    let mut candidates: Vec<Cand> = Vec::new();
+
+    for dy in 2..=max_dy {
+        let overlap = (height - dy) as usize;
+
+        // Scan `0..overlap` for the longest contiguous matching band (tolerate <= 2 bad rows gap
+        // and tolerate slight fixed-backdrop glow changes up to <= 11.0 per channel).
+        let mut best_start = 0usize;
+        let mut best_end = 0usize;
+        let mut best_len = 0usize;
+        let mut best_tex = 0usize;
+        let mut best_err_sum = 0.0f32;
+
+        let mut cur_start = 0usize;
+        let mut cur_active = false;
+        let mut cur_good = 0usize;
+        let mut cur_gap = 0usize;
+        let mut cur_tex = 0usize;
+        let mut cur_err_sum = 0.0f32;
+
+        for r in 0..overlap {
+            let err = trimmed_sig_row_diff(&p_sigs[r + dy as usize], &c_sigs[r]);
+            if err <= 11.0 {
+                if !cur_active {
+                    cur_active = true;
+                    cur_start = r;
+                    cur_good = 0;
+                    cur_tex = 0;
+                    cur_err_sum = 0.0;
+                }
+                cur_gap = 0;
+                cur_good += 1;
+                cur_err_sum += err;
+                if c_detail[r] >= 24 || p_detail[r + dy as usize] >= 24 {
+                    cur_tex += 1;
+                }
+                let span = r - cur_start + 1;
+                if cur_good > best_len || (cur_good == best_len && cur_tex > best_tex) {
+                    best_len = cur_good;
+                    best_start = cur_start;
+                    best_end = cur_start + span;
+                    best_tex = cur_tex;
+                    best_err_sum = cur_err_sum;
+                }
+            } else if cur_active {
+                cur_gap += 1;
+                if cur_gap > 2 {
+                    cur_active = false;
+                }
+            }
+        }
+
+        // Band must cover a meaningful fraction of the overlap (even with a tall sticky navbar)
+        let req_len = min_band_rows.max((overlap * 42) / 100);
+        if best_len < req_len {
+            continue;
+        }
+        // Reject near-empty solid-background coincidences if textured rows exist elsewhere
+        if best_tex == 0 {
+            let total_tex: usize = (best_start..best_end)
+                .filter(|&r| c_detail[r] >= 24 || p_detail[r + dy as usize] >= 24)
+                .count();
+            if total_tex > 0 {
+                continue;
+            }
+        }
+
+        let mean_err = best_err_sum / best_len as f32;
+        if mean_err > 10.5 {
+            continue;
+        }
+
+        candidates.push(Cand {
+            dy,
+            band_start: best_start as u32,
+            band_end: best_end as u32,
+            tex_matched: best_tex.max(1) as u32,
+            neg_mae_fixed: -(mean_err * 1000.0) as i64,
+            overlap: height - dy,
+        });
+    }
+
+    if candidates.is_empty() {
+        return ScrollOverlap::NoMatch;
+    }
+
+    candidates.sort_by(|a, b| {
+        b.tex_matched
+            .cmp(&a.tex_matched)
+            .then_with(|| b.neg_mae_fixed.cmp(&a.neg_mae_fixed))
+            .then_with(|| b.overlap.cmp(&a.overlap))
+    });
+
+    // Verify top candidates with dense trimmed pixel sampling inside the matched band
+    let mut best: Option<(u32, f32, u32)> = None;
+    for cand in candidates.iter().take(8) {
+        let mae = exact_band_trimmed_mae(
+            prev,
+            curr,
+            width,
+            x_start,
+            x_end,
+            cand.dy,
+            cand.band_start,
+            cand.band_end,
+        );
+        if mae <= 10.0 {
+            let replace = match best {
+                None => true,
+                Some((_, best_mae, best_ov)) => {
+                    mae + 0.25 < best_mae || ((mae - best_mae).abs() <= 0.25 && cand.overlap > best_ov)
+                }
+            };
+            if replace {
+                best = Some((cand.dy, mae, cand.overlap));
+            }
+        }
+    }
+
+    match best {
+        Some((dy, _, overlap)) => ScrollOverlap::Matched {
+            overlap_rows: overlap,
+            delta_y: dy,
+        },
+        None => ScrollOverlap::NoMatch,
+    }
+}
+
+/// Incremental vertical long-screenshot stitcher sharing one seam algorithm across
+/// live scrolling capture and batch unit tests.
+pub struct ScrollStitcher {
+    pub width: u32,
+    pub frame_height: u32,
+    pub max_height: u32,
+    pub stitched: Vec<u8>,
+    pub total_height: u32,
+    pub frame_count: u32,
+    last_frame: Vec<u8>,
+}
+
+impl ScrollStitcher {
+    pub fn new(width: u32, frame_height: u32, first_frame: Vec<u8>, max_height: u32) -> Self {
+        Self {
+            width,
+            frame_height,
+            max_height: max_height.max(frame_height),
+            stitched: first_frame.clone(),
+            total_height: frame_height,
+            frame_count: 1,
+            last_frame: first_frame,
+        }
+    }
+
+    pub fn push_frame(&mut self, curr: Vec<u8>) -> ScrollStepOutcome {
+        if self.total_height >= self.max_height {
+            return ScrollStepOutcome::MaxHeightReached;
+        }
+        let expected = (self.width as usize) * (self.frame_height as usize) * 4;
+        if curr.len() < expected {
+            return ScrollStepOutcome::NoOverlap;
+        }
+        match find_vertical_overlap(&self.last_frame, &curr, self.width, self.frame_height) {
+            ScrollOverlap::Identical => ScrollStepOutcome::Identical,
+            ScrollOverlap::NoMatch => ScrollStepOutcome::NoOverlap,
+            ScrollOverlap::Matched {
+                overlap_rows,
+                delta_y,
+            } => {
+                if delta_y == 0 || overlap_rows >= self.frame_height {
+                    return ScrollStepOutcome::Identical;
+                }
+                let avail_rows = self.frame_height - overlap_rows;
+                let room = self.max_height.saturating_sub(self.total_height);
+                if room == 0 {
+                    return ScrollStepOutcome::MaxHeightReached;
+                }
+                let take_rows = avail_rows.min(room);
+                let stride = (self.width as usize) * 4;
+                let start_off = (overlap_rows as usize) * stride;
+                let copy_len = (take_rows as usize) * stride;
+                self.stitched
+                    .extend_from_slice(&curr[start_off..start_off + copy_len]);
+                self.total_height += take_rows;
+                self.frame_count += 1;
+                self.last_frame = curr;
+                ScrollStepOutcome::Appended {
+                    delta_y: take_rows,
+                    total_height: self.total_height,
+                }
+            }
+        }
+    }
+}
+
+/// Stitches an ordered sequence of vertically scrolled BGRA frames into one tall image.
+pub fn stitch_scroll_frames(
+    frames: &[Vec<u8>],
+    width: u32,
+    height: u32,
+    max_height: u32,
+) -> (Vec<u8>, u32) {
+    if frames.is_empty() || width == 0 || height == 0 {
+        return (Vec::new(), 0);
+    }
+    let mut stitcher = ScrollStitcher::new(width, height, frames[0].clone(), max_height);
+    for frame in &frames[1..] {
+        if let ScrollStepOutcome::MaxHeightReached = stitcher.push_frame(frame.clone()) {
+            break;
+        }
+    }
+    (stitcher.stitched, stitcher.total_height)
+}
+
 pub fn default_dir() -> PathBuf {
     let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\Default".to_string());
     PathBuf::from(profile).join("Pictures")
@@ -655,4 +1120,152 @@ fn upscale_bgra_bilinear(src_w: u32, src_h: u32, src: &[u8], dst_w: u32, dst_h: 
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_synthetic_page(w: u32, total_h: u32) -> Vec<u8> {
+        let mut buf = vec![0u8; (w as usize) * (total_h as usize) * 4];
+        for y in 0..total_h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                // Rich non-repeating band pattern + text-like horizontal stripes
+                let stripe = if (y / 22 + x / 17) % 3 == 0 { 40u8 } else { 0u8 };
+                let bar = if x > 24 && x < w - 30 && (y % 29) < 8 {
+                    ((y * 13 + x * 5) % 180) as u8
+                } else {
+                    235u8.saturating_sub(stripe)
+                };
+                buf[idx] = bar.wrapping_add((y % 113) as u8);
+                buf[idx + 1] = (240u8.saturating_sub((y * 3 % 150) as u8)).saturating_sub(stripe / 2);
+                buf[idx + 2] = ((x * 7 + y * 5) % 220) as u8;
+                buf[idx + 3] = 255;
+            }
+        }
+        buf
+    }
+
+    fn slice_frame(page: &[u8], w: u32, y_off: u32, h: u32) -> Vec<u8> {
+        let stride = (w as usize) * 4;
+        let s = (y_off as usize) * stride;
+        let e = s + (h as usize) * stride;
+        page[s..e].to_vec()
+    }
+
+    #[test]
+    fn identical_frames_are_detected() {
+        let page = make_synthetic_page(320, 400);
+        let f0 = slice_frame(&page, 320, 0, 240);
+        let f1 = f0.clone();
+        assert_eq!(find_vertical_overlap(&f0, &f1, 320, 240), ScrollOverlap::Identical);
+    }
+
+    #[test]
+    fn overlap_ignores_moving_right_scrollbar_and_stitches_exact_height() {
+        let w = 320u32;
+        let frame_h = 200u32;
+        let total_h = 470u32;
+        let page = make_synthetic_page(w, total_h);
+
+        let mut f0 = slice_frame(&page, w, 0, frame_h);
+        let mut f1 = slice_frame(&page, w, 90, frame_h);
+        let mut f2 = slice_frame(&page, w, 190, frame_h);
+        let mut f3 = slice_frame(&page, w, 270, frame_h);
+
+        // Paint completely different scrollbar thumbs on the rightmost 14px of each frame
+        for (idx_f, f) in [&mut f0, &mut f1, &mut f2, &mut f3].into_iter().enumerate() {
+            for y in 0..frame_h {
+                for x in (w - 14)..w {
+                    let p = ((y * w + x) * 4) as usize;
+                    f[p] = ((idx_f * 70 + 30) % 255) as u8;
+                    f[p + 1] = ((idx_f * 40 + 80) % 255) as u8;
+                    f[p + 2] = 20;
+                }
+            }
+        }
+
+        assert_eq!(
+            find_vertical_overlap(&f0, &f1, w, frame_h),
+            ScrollOverlap::Matched {
+                overlap_rows: 110,
+                delta_y: 90
+            }
+        );
+
+        let (stitched, stitched_h) = stitch_scroll_frames(&[f0, f1, f2, f3.clone(), f3], w, frame_h, 2000);
+        assert_eq!(stitched_h, total_h);
+        assert_eq!(stitched.len(), (w as usize) * (total_h as usize) * 4);
+    }
+
+    #[test]
+    fn unrelated_frames_return_no_match() {
+        let w = 240u32;
+        let h = 180u32;
+        let a = vec![10u8; (w * h * 4) as usize];
+        let mut b = vec![240u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let p = ((y * w + x) * 4) as usize;
+                b[p] = ((x * 19 + y * 31) % 255) as u8;
+                b[p + 1] = ((x * 7 + y * 13) % 255) as u8;
+                b[p + 2] = ((x * 11 + y * 3) % 255) as u8;
+            }
+        }
+        assert_eq!(find_vertical_overlap(&a, &b, w, h), ScrollOverlap::NoMatch);
+    }
+
+    #[test]
+    fn sticky_header_and_partial_nested_box_still_stitch_cleanly() {
+        let w = 480u32;
+        let frame_h = 360u32;
+        let sticky_h = 90u32; // 25% of frame height (like frosted sticky navbar on scaled display)
+        let page = make_synthetic_page(w, 900);
+
+        let mut f0 = slice_frame(&page, w, 0, frame_h);
+        let mut f1 = slice_frame(&page, w, 160, frame_h);
+
+        // Stamp a completely opaque fixed sticky header on top 90px of both frames
+        for f in [&mut f0, &mut f1] {
+            for y in 0..sticky_h {
+                for x in 0..w {
+                    let p = ((y * w + x) * 4) as usize;
+                    f[p] = 35;
+                    f[p + 1] = 28;
+                    f[p + 2] = 22;
+                }
+            }
+        }
+        // Also simulate a nested left-side box (~22% width) changing independently in f1
+        for y in 120..300 {
+            for x in 30..130 {
+                let p = ((y * w + x) * 4) as usize;
+                f1[p] = ((x + y) % 250) as u8;
+                f1[p + 1] = 200;
+                f1[p + 2] = 40;
+            }
+        }
+
+        assert_eq!(
+            find_vertical_overlap(&f0, &f1, w, frame_h),
+            ScrollOverlap::Matched {
+                overlap_rows: 200,
+                delta_y: 160
+            }
+        );
+
+        // Also verify: if outer page is stationary (dy=0) while ONLY an inner nested list
+        // scrolls, it must NOT return Identical (so auto-scroll waits for wheel chaining).
+        let mut f_sub_only = f0.clone();
+        for y in 120..300 {
+            for x in 40..160 {
+                let p = ((y * w + x) * 4) as usize;
+                f_sub_only[p] = 250;
+                f_sub_only[p + 1] = ((x + y) % 240) as u8;
+                f_sub_only[p + 2] = 15;
+            }
+        }
+        assert_ne!(find_vertical_overlap(&f0, &f_sub_only, w, frame_h), ScrollOverlap::Identical);
+    }
 }

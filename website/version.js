@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.19",
+  "version": "2.4.20",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.19",
-  "notes_zh": "1. 彻底消除设置页操作导致桌面闪黑的问题：壁纸下载、NTP 测速与系统对时全面升级为后台异步执行（不阻塞主 UI 线程），且对时优先静默触发已注册提权任务避免 UAC 黑屏闪动；2. 独立恢复「双击桌面空白处隐藏所有格子并还原桌面图标（再双击恢复）」开关（默认开启，位于设置 → 常规），与「接管桌面空白处右键菜单【谨慎启用】」彻底解耦；3. 「快速一次性提醒（倒计时）」弹窗全面升级为与设置窗口一致的 Direct2D 主题风格（与到点提醒弹窗保持统一高颜值）。",
-  "notes_en": "1. Eliminated desktop flash/blackout when downloading wallpapers or running NTP speed/sync in Settings by moving them to background worker threads and silently reusing registered NTP tasks when non-elevated; 2. Restored and decoupled the independent \"Double-click empty desktop to hide boxes & restore icons (again to show)\" toggle (enabled by default in Settings → General) from empty-desktop right-click takeover; 3. Upgraded the Quick Countdown Reminder creation window to match the Settings window's Direct2D theme style."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.20",
+  "notes_zh": "1. 重磅新增「滚动长截屏」功能（默认全局热键 Ctrl+Alt+F9，支持在 设置 → 截图 中自定义与冲突检测，并在托盘菜单加入快捷入口）；2. 自研纵向帧重叠检测与流式无缝拼接算法，采用最长连续匹配带与水平修剪校验，可自动跳过吸顶导航栏、固定背景光晕与内嵌子滚动条/列表（最高支持 32768 px 拼接，到底自动保存）；3. 选区外配套 Direct2D 主题悬浮控制条，鼠标移入自动暂停滚屏方便点击「完成保存 (Enter)」或「取消 (Esc)」。",
+  "notes_en": "1. Added Scrolling Long Screenshot (default hotkey Ctrl+Alt+F9, customizable in Settings → Screenshot with conflict detection, plus tray menu entry); 2. Built vertical frame-overlap & streaming stitch engine with longest-contiguous-band matching and trimmed row verification to cleanly handle sticky navbars, fixed backdrop glows, and nested sub-scroll lists (up to 32,768 px tall, auto-saves at bottom); 3. Paired with a theme-matched Direct2D floating control HUD outside the capture area that pauses scrolling on hover for easy Finish (Enter) or Cancel (Esc)."
 };

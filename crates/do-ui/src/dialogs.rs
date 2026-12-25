@@ -241,6 +241,230 @@ pub fn save_file_dialog(title: &str, default_name: &str, is_jpg: bool) -> Option
     }
 }
 
+pub fn save_recording_dialog(title: &str, default_name: &str, is_gif: bool) -> Option<PathBuf> {
+    let mut buf = vec![0u16; 1024];
+    for (i, u) in default_name.encode_utf16().take(500).enumerate() {
+        buf[i] = u;
+    }
+    let filter: Vec<u16> = if is_gif {
+        "GIF 动图 (*.gif)\0*.gif\0MP4 视频 (*.mp4)\0*.mp4\0\0"
+    } else {
+        "MP4 视频 (*.mp4)\0*.mp4\0GIF 动图 (*.gif)\0*.gif\0\0"
+    }
+    .encode_utf16()
+    .collect();
+    let title_w = to_wide(title);
+    let def_ext = to_wide(if is_gif { "gif" } else { "mp4" });
+    let owner = active_dialog_owner();
+    let _guard = TempUntopmostGuard::new(owner);
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title_w.as_ptr()),
+        lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+        Flags: OFN_EXPLORER | OFN_OVERWRITEPROMPT,
+        ..Default::default()
+    };
+    unsafe {
+        if GetSaveFileNameW(&mut ofn).as_bool() {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(PathBuf::from(String::from_utf16_lossy(&buf[..end])))
+        } else {
+            None
+        }
+    }
+}
+
+struct TextResultDlgState {
+    edit_hwnd: HWND,
+    done: bool,
+}
+
+unsafe extern "system" fn text_result_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TextResultDlgState;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let st = &mut *ptr;
+    match msg {
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as u16;
+            match id {
+                801 => {
+                    let txt = get_edit_text(st.edit_hwnd);
+                    let _ = do_core::screenshot::copy_text_to_clipboard(&txt);
+                }
+                802 => {
+                    st.done = true;
+                }
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            if wparam.0 as u32 == 0x1B {
+                st.done = true;
+                return LRESULT(0);
+            }
+        }
+        WM_CLOSE => {
+            st.done = true;
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// Shows a read-only multi-line text result dialog (used by OCR / QR / formula recognition)
+/// with one-click Copy and Close buttons.
+pub fn show_text_result_dialog(title: &str, content: &str) {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerTextResultDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(text_result_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                None,
+                windows::Win32::UI::WindowsAndMessaging::IDC_ARROW,
+            )
+            .unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let (sw, sh) = screen_size();
+        let w = sc(540).min(sw - 32);
+        let h = sc(380).min(sh - 48);
+
+        let mut st = Box::new(TextResultDlgState {
+            edit_hwnd: HWND::default(),
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut TextResultDlgState;
+
+        let title_w = to_wide(title);
+        let hwnd = match CreateWindowExW(
+            WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        ) {
+            Ok(h) => h,
+            Err(_) => return,
+        };
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let font = create_ui_font(sc(14), false);
+        let pad = sc(14);
+        let inner_w = w - pad * 2 - sc(12);
+        let btn_h = sc(32);
+        let edit_h = h - pad * 3 - btn_h - sc(38);
+
+        let edit_cls = to_wide("EDIT");
+        let crlf = content.replace("\r\n", "\n").replace('\n', "\r\n");
+        let content_w = to_wide(&crlf);
+        st.edit_hwnd = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(content_w.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_BORDER
+                | WS_VSCROLL
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32,
+                ),
+            pad,
+            pad,
+            inner_w,
+            edit_h.max(sc(120)),
+            hwnd,
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(st.edit_hwnd, font);
+
+        let btn_cls = to_wide("BUTTON");
+        let by = pad * 2 + edit_h.max(sc(120));
+        let cp_lbl = to_wide(tr("复制全部", "Copy All"));
+        let h_cp = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(cp_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            pad + inner_w - sc(196),
+            by,
+            sc(104),
+            btn_h,
+            hwnd,
+            HMENU(801 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_cp, font);
+
+        let cl_lbl = to_wide(tr("关闭", "Close"));
+        let h_cl = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(cl_lbl.as_ptr()),
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            pad + inner_w - sc(84),
+            by,
+            sc(84),
+            btn_h,
+            hwnd,
+            HMENU(802 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_cl, font);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(st.edit_hwnd);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
 struct TempUntopmostGuard {
     hwnd: HWND,
     was_topmost: bool,

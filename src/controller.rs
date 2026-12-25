@@ -78,6 +78,9 @@ const HK_BOSS_KEY: i32 = 12;
 const HK_TRANSLATE: i32 = 13;
 const HK_CLICKER_TOGGLE: i32 = 9;
 const HK_CLICKER_LOCK: i32 = 10;
+const HK_REC: i32 = 14;
+const HK_PIN_TOGGLE: i32 = 15;
+const HK_PIN_PASSTHROUGH: i32 = 16;
 const HK_CLIP_BASE: i32 = 100;
 
 const TIMER_MONITOR_PUSH: usize = 201;
@@ -794,6 +797,9 @@ fn unregister_all_hotkeys(hwnd: HWND) {
             HK_TRANSLATE,
             HK_CLICKER_TOGGLE,
             HK_CLICKER_LOCK,
+            HK_REC,
+            HK_PIN_TOGGLE,
+            HK_PIN_PASSTHROUGH,
         ] {
             let _ = UnregisterHotKey(hwnd, id);
         }
@@ -828,6 +834,9 @@ fn register_hotkeys(st: &ControllerState, cfg: &AppConfig) {
         reg(HK_SCREENSHOT, &cfg.screenshot.hotkey);
         reg(HK_SCREENSHOT_FULL, &cfg.screenshot.fullscreen_hotkey);
         reg(HK_SCREENSHOT_WIN, &cfg.screenshot.window_hotkey);
+        reg(HK_REC, &cfg.screenshot.rec_hotkey);
+        reg(HK_PIN_TOGGLE, &cfg.screenshot.pin_toggle_all_hotkey);
+        reg(HK_PIN_PASSTHROUGH, &cfg.screenshot.pin_passthrough_hotkey);
     }
     hotkeys::FullscreenShotHook::update_hotkey(
         cfg.screenshot.enabled,
@@ -942,6 +951,14 @@ fn handle_hotkey(st: &mut ControllerState, id: i32) {
         HK_SCREENSHOT => start_screenshot_action(st),
         HK_SCREENSHOT_FULL => start_fullscreen_screenshot_action(st),
         HK_SCREENSHOT_WIN => start_window_screenshot_action(st),
+        HK_REC => {
+            let scfg = st.cfg.lock().screenshot.clone();
+            if scfg.enabled {
+                launch_recorder(scfg, None);
+            }
+        }
+        HK_PIN_TOGGLE => do_ui::pin_window::toggle_all_visibility(),
+        HK_PIN_PASSTHROUGH => do_ui::pin_window::toggle_passthrough_active(),
         HK_SCREEN_OFF => {
             unsafe {
                 let _ = KillTimer(st.host_hwnd, TIMER_TEST_SCREEN_OFF);
@@ -1197,6 +1214,19 @@ fn open_settings_action(st: &mut ControllerState, page: Option<&str>) {
     mem_trim::trim_working_set();
 }
 
+fn launch_recorder(scfg: do_core::config::ScreenshotCfg, region: Option<(i32, i32, u32, u32)>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RECORDER_BUSY: AtomicBool = AtomicBool::new(false);
+    if RECORDER_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(move || {
+        do_ui::recorder_window::run_recorder(&scfg, region);
+        RECORDER_BUSY.store(false, Ordering::SeqCst);
+        mem_trim::trim_working_set();
+    });
+}
+
 fn start_screenshot_action(st: &mut ControllerState) {
     if st.screenshot_open {
         return;
@@ -1207,6 +1237,7 @@ fn start_screenshot_action(st: &mut ControllerState) {
     }
     st.screenshot_open = true;
     let mut pending_translate: Option<String> = None;
+    let mut pending_record: Option<(i32, i32, u32, u32)> = None;
     if let Some(res) = screenshot_window::run_screenshot(&scfg) {
         let mut g = st.cfg.lock();
         g.screenshot.annot_color = res.updated_color;
@@ -1216,9 +1247,12 @@ fn start_screenshot_action(st: &mut ControllerState) {
         }
         let _ = g.save(false);
         pending_translate = res.translate_text;
+        pending_record = res.record_region;
     }
     st.screenshot_open = false;
-    if let Some(txt) = pending_translate {
+    if let Some(region) = pending_record {
+        launch_recorder(scfg, Some(region));
+    } else if let Some(txt) = pending_translate {
         open_translate_action(st, &txt, None);
     }
     mem_trim::trim_working_set();
@@ -1662,6 +1696,8 @@ fn show_tray_menu(st: &mut ControllerState) {
         entries.push(MenuEntry::item(9005, tr("区域截图（长截屏）…", "Region / Scrolling Screenshot…")));
         entries.push(MenuEntry::item(9022, tr("全屏截图", "Fullscreen Screenshot")));
         entries.push(MenuEntry::item(9024, tr("窗口截图（智能识别）", "Window Screenshot (Smart)")));
+        entries.push(MenuEntry::item(9029, tr("🎥 区域录屏…", "🎥 Screen Recording…")));
+        entries.push(MenuEntry::item(9030, tr("📌 显示 / 隐藏全部贴图", "📌 Show / Hide All Pins")));
     }
     entries.push(MenuEntry::checked(9006, tr("资源监控面板", "Resource Monitor"), cfg.monitor.enabled));
     if diagnostics::is_elevated() || monitor::sensor_client_try_fresh().is_some() {
@@ -1728,6 +1764,13 @@ fn show_tray_menu(st: &mut ControllerState) {
             9005 => start_screenshot_action(st),
             9022 => start_fullscreen_screenshot_action(st),
             9024 => start_window_screenshot_action(st),
+            9029 => {
+                let scfg = st.cfg.lock().screenshot.clone();
+                if scfg.enabled {
+                    launch_recorder(scfg, None);
+                }
+            }
+            9030 => do_ui::pin_window::toggle_all_visibility(),
             9006 => {
                 {
                     let mut g = st.cfg.lock();
@@ -1825,6 +1868,7 @@ fn show_tray_menu(st: &mut ControllerState) {
 }
 
 fn shutdown_clean(st: &mut ControllerState) {
+    do_ui::pin_window::destroy_all();
     native::flush_ole_clipboard();
     autoclicker::stop();
     let _ = native::set_native_icons_visible(true);

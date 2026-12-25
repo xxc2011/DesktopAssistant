@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.24",
+    version: "v2.4.25",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.25.exe",
+    titleZh: "重磅新增「贴图」悬浮窗与原生硬件加速「录屏」剪辑导出套件",
+    titleEn: "New PixPin-Style Floating Pin Windows & Native Hardware-Accelerated Screen Recorder",
+    itemsZh: [
+      "新增 PixPin 风格「📌 贴图」悬浮窗：截图工具栏「识字」前一键贴图最顶层显示；支持滚轮 10%/Alt 1% 缩放、中键还原 1:1、交互式文本选择 (E)、文档/表格/公式/二维码识别、旋转翻转/灰度反色/亮度调节/不透明度等图像处理、空格标注、鼠标穿透透明控制胶囊、多图拼接 (Alt+D)、贴图分组管理与缩略图漫游 (R)。",
+      "新增原生「🎥 录屏」功能（Ctrl+Alt+G 或截图栏按 G）：无需任何外部 ffmpeg 依赖，内置 Media Foundation 硬件 H.264/AAC MP4 与高效率 GIF 编码，支持 WASAPI 系统声音回环 + 麦克风采集、静止帧零成本去重及普通预览 / 快速直存双模式。",
+      "与「设置」风格完全一致的回放剪辑导出窗：支持时间轴拖拽裁剪起点/终点、0.5x~2.0x 倍速、系统音/麦克风混音音量调节、单帧直接贴图与后台异步带进度条导出；「设置 → 截图」同步补齐贴图与录屏热键、默认目录及音频选项。"
+    ],
+    itemsEn: [
+      "PixPin-Style Floating Pin Windows ('📌 Pin' before OCR): always-on-top floating cards with 10%/1% zoom, interactive OCR text selection (E), Document/Table/Formula/QR recognition, rotate/flip/grayscale/invert/brightness/opacity image processing, inline annotations (Space), click-through mode with floating pill, collage stitch (Alt+D), pin groups, and thumbnail pan mode (R).",
+      "Zero-Dependency Native Screen Recorder (Ctrl+Alt+G or 'G' in screenshot toolbar): hardware-accelerated Media Foundation MP4 (H.264/AAC) & fast GIF export, WASAPI system loopback + microphone capture, zero-cost static-frame deduplication, and Normal Preview vs Quick Direct-Save modes.",
+      "Settings-Matched Trim & Export Studio: timeline scrubbing, trim start/end, 0.5x-2.0x speed, system/mic audio mixing sliders, Pin Current Frame, and non-blocking async background export with live progress bar; Settings -> Screenshot updated with Pin & Recording hotkeys and options."
+    ]
+  },
+  {
+    version: "v2.4.24",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.24.exe",
     titleZh: "强化跨程序剪切粘贴兼容：保留原生 Shell 活体剪贴板对象与无锁 OleGetClipboard 校验",
     titleEn: "Enhanced Cross-App Cut/Paste Compatibility: Live Shell IDataObject & Lock-Free OleGetClipboard",

@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.4.24"
+version = "2.4.25"
 edition = "2021"
 authors = ["Desktop Assistant"]
 license = "GPL-3.0-or-later"
@@ -38,6 +38,7 @@ regex = "1.11"
 uuid = { version = "1.11", features = ["v4"] }
 libloading = "0.8"
 rayon = "1.10"
+rqrr = "0.11"
 
 windows = { version = "0.58", features = [
     "implement",
@@ -63,6 +64,9 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

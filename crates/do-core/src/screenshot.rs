@@ -1378,7 +1378,16 @@ impl std::fmt::Display for OcrError {
 
 impl std::error::Error for OcrError {}
 
-fn create_ocr_engine() -> std::result::Result<OcrEngine, OcrError> {
+fn create_ocr_engine_with_lang(lang_tag: Option<&str>) -> std::result::Result<OcrEngine, OcrError> {
+    if let Some(tag) = lang_tag.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(lang) = Language::CreateLanguage(&HSTRING::from(tag)) {
+            if OcrEngine::IsLanguageSupported(&lang).unwrap_or(false) {
+                if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&lang) {
+                    return Ok(eng);
+                }
+            }
+        }
+    }
     if let Ok(lang) = Language::CreateLanguage(&HSTRING::from("zh-Hans-CN")) {
         if OcrEngine::IsLanguageSupported(&lang).unwrap_or(false) {
             if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&lang) {
@@ -1400,6 +1409,358 @@ fn create_ocr_engine() -> std::result::Result<OcrEngine, OcrError> {
         }
     }
     Err(OcrError::LanguageMissing)
+}
+
+fn create_ocr_engine() -> std::result::Result<OcrEngine, OcrError> {
+    create_ocr_engine_with_lang(None)
+}
+
+/// Lists installed Windows OCR languages as `(bcp47_tag, display_name)`.
+pub fn available_ocr_languages() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() {
+        let n = langs.Size().unwrap_or(0);
+        for i in 0..n {
+            if let Ok(lang) = langs.GetAt(i) {
+                let tag = lang.LanguageTag().map(|s| s.to_string()).unwrap_or_default();
+                let name = lang.DisplayName().map(|s| s.to_string()).unwrap_or_else(|_| tag.clone());
+                if !tag.is_empty() {
+                    out.push((tag, name));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct OcrWordBox {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub line_idx: usize,
+}
+
+/// Runs Windows OCR returning `(plain_text, word_boxes, tab_separated_table_text)`.
+pub fn recognize_bgra_layout(
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    lang_tag: Option<&str>,
+) -> std::result::Result<(String, Vec<OcrWordBox>, String), OcrError> {
+    if width == 0 || height == 0 {
+        return Ok((String::new(), Vec::new(), String::new()));
+    }
+    let engine = create_ocr_engine_with_lang(lang_tag)?;
+    let max_dim = OcrEngine::MaxImageDimension().unwrap_or(4096);
+
+    let (w, h, scale_x, scale_y, pixels) = if width < 400 || height < 160 {
+        let mut scale = 2.0f64;
+        if (width as f64) * scale > max_dim as f64 {
+            scale = (max_dim as f64) / (width as f64);
+        }
+        if (height as f64) * scale > max_dim as f64 {
+            scale = scale.min((max_dim as f64) / (height as f64));
+        }
+        if scale > 1.05 {
+            let nw = ((width as f64) * scale).round() as u32;
+            let nh = ((height as f64) * scale).round() as u32;
+            let scaled = upscale_bgra_bilinear(width, height, bgra, nw, nh);
+            (
+                nw,
+                nh,
+                (width as f32) / (nw.max(1) as f32),
+                (height as f32) / (nh.max(1) as f32),
+                scaled,
+            )
+        } else {
+            (width, height, 1.0, 1.0, bgra.to_vec())
+        }
+    } else {
+        (width, height, 1.0, 1.0, bgra.to_vec())
+    };
+
+    let writer = DataWriter::new().map_err(|e| OcrError::Failed(e.to_string()))?;
+    writer
+        .WriteBytes(&pixels)
+        .map_err(|e| OcrError::Failed(e.to_string()))?;
+    let buf = writer
+        .DetachBuffer()
+        .map_err(|e| OcrError::Failed(e.to_string()))?;
+
+    let soft_bmp = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+        &buf,
+        BitmapPixelFormat::Bgra8,
+        w as i32,
+        h as i32,
+        BitmapAlphaMode::Premultiplied,
+    )
+    .map_err(|e| OcrError::Failed(e.to_string()))?;
+
+    let res = engine
+        .RecognizeAsync(&soft_bmp)
+        .map_err(|e| OcrError::Failed(e.to_string()))?
+        .get()
+        .map_err(|e| OcrError::Failed(e.to_string()))?;
+
+    let lines = res.Lines().map_err(|e| OcrError::Failed(e.to_string()))?;
+    let mut out_lines = Vec::new();
+    let mut boxes = Vec::new();
+    let count = lines.Size().unwrap_or(0);
+    for i in 0..count {
+        if let Ok(line) = lines.GetAt(i) {
+            if let Ok(words) = line.Words() {
+                let mut wvec = Vec::new();
+                let wc = words.Size().unwrap_or(0);
+                for j in 0..wc {
+                    if let Ok(word) = words.GetAt(j) {
+                        if let Ok(t) = word.Text() {
+                            let s = t.to_string();
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty() {
+                                wvec.push(trimmed.to_string());
+                                if let Ok(br) = word.BoundingRect() {
+                                    boxes.push(OcrWordBox {
+                                        text: trimmed.to_string(),
+                                        x: br.X * scale_x,
+                                        y: br.Y * scale_y,
+                                        w: br.Width * scale_x,
+                                        h: br.Height * scale_y,
+                                        line_idx: i as usize,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                let joined = join_line_words(&wvec);
+                if !joined.is_empty() {
+                    out_lines.push(joined);
+                }
+            }
+        }
+    }
+    let table_text = format_ocr_as_table(&boxes);
+    Ok((out_lines.join("\r\n"), boxes, table_text))
+}
+
+/// Groups OCR word boxes by horizontal baseline into tab-separated table rows.
+pub fn format_ocr_as_table(boxes: &[OcrWordBox]) -> String {
+    if boxes.is_empty() {
+        return String::new();
+    }
+    let avg_h = (boxes.iter().map(|b| b.h.max(8.0)).sum::<f32>() / boxes.len() as f32).max(10.0);
+    let y_tol = avg_h * 0.55;
+    let mut sorted: Vec<&OcrWordBox> = boxes.iter().collect();
+    sorted.sort_by(|a, b| {
+        let ay = a.y + a.h * 0.5;
+        let by = b.y + b.h * 0.5;
+        ay.partial_cmp(&by).unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let mut rows: Vec<(f32, Vec<&OcrWordBox>)> = Vec::new();
+    for b in sorted {
+        let cy = b.y + b.h * 0.5;
+        if let Some((row_y, row_items)) = rows.last_mut() {
+            if (cy - *row_y).abs() <= y_tol {
+                row_items.push(b);
+                continue;
+            }
+        }
+        rows.push((cy, vec![b]));
+    }
+
+    let mut lines_out = Vec::new();
+    for (_, mut row) in rows {
+        row.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+        let mut cells: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut prev_right = 0.0f32;
+        for (idx, w) in row.iter().enumerate() {
+            let gap = if idx == 0 { 0.0 } else { w.x - prev_right };
+            if idx > 0 && gap > avg_h * 1.15 {
+                if !cur.is_empty() {
+                    cells.push(std::mem::take(&mut cur));
+                }
+            } else if idx > 0 && !cur.is_empty() {
+                let prev_last = cur.chars().last().unwrap_or(' ');
+                let next_first = w.text.chars().next().unwrap_or(' ');
+                if !(is_cjk_or_punct(prev_last) && is_cjk_or_punct(next_first)) {
+                    cur.push(' ');
+                }
+            }
+            cur.push_str(&w.text);
+            prev_right = w.x + w.w;
+        }
+        if !cur.is_empty() {
+            cells.push(cur);
+        }
+        lines_out.push(cells.join("\t"));
+    }
+    lines_out.join("\r\n")
+}
+
+/// Decodes all QR codes present in a BGRA32 image buffer.
+pub fn decode_qr_from_bgra(width: u32, height: u32, bgra: &[u8]) -> Vec<String> {
+    if width < 8 || height < 8 || bgra.len() < (width as usize) * (height as usize) * 4 {
+        return Vec::new();
+    }
+    let mut gray = Vec::with_capacity((width as usize) * (height as usize));
+    for px in bgra.chunks_exact(4).take((width as usize) * (height as usize)) {
+        let y = (px[2] as u32 * 299 + px[1] as u32 * 587 + px[0] as u32 * 114) / 1000;
+        gray.push(y as u8);
+    }
+    let luma = image::GrayImage::from_raw(width, height, gray);
+    let Some(img) = luma else {
+        return Vec::new();
+    };
+    let mut prepared = rqrr::PreparedImage::prepare(img);
+    let grids = prepared.detect_grids();
+    let mut out = Vec::new();
+    for grid in grids {
+        if let Ok((_meta, content)) = grid.decode() {
+            if !content.is_empty() {
+                out.push(content);
+            }
+        }
+    }
+    out
+}
+
+pub fn rotate_bgra_cw(w: u32, h: u32, bgra: &[u8]) -> (u32, u32, Vec<u8>) {
+    let nw = h;
+    let nh = w;
+    let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let si = (y * (w as usize) + x) * 4;
+            let dx = (h as usize) - 1 - y;
+            let dy = x;
+            let di = (dy * (nw as usize) + dx) * 4;
+            out[di..di + 4].copy_from_slice(&bgra[si..si + 4]);
+        }
+    }
+    (nw, nh, out)
+}
+
+pub fn rotate_bgra_ccw(w: u32, h: u32, bgra: &[u8]) -> (u32, u32, Vec<u8>) {
+    let nw = h;
+    let nh = w;
+    let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let si = (y * (w as usize) + x) * 4;
+            let dx = y;
+            let dy = (w as usize) - 1 - x;
+            let di = (dy * (nw as usize) + dx) * 4;
+            out[di..di + 4].copy_from_slice(&bgra[si..si + 4]);
+        }
+    }
+    (nw, nh, out)
+}
+
+pub fn flip_bgra_h(w: u32, h: u32, bgra: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; bgra.len()];
+    let wu = w as usize;
+    for y in 0..h as usize {
+        for x in 0..wu {
+            let si = (y * wu + x) * 4;
+            let di = (y * wu + (wu - 1 - x)) * 4;
+            out[di..di + 4].copy_from_slice(&bgra[si..si + 4]);
+        }
+    }
+    out
+}
+
+pub fn flip_bgra_v(w: u32, h: u32, bgra: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; bgra.len()];
+    let stride = (w as usize) * 4;
+    let hu = h as usize;
+    for y in 0..hu {
+        let s = y * stride;
+        let d = (hu - 1 - y) * stride;
+        out[d..d + stride].copy_from_slice(&bgra[s..s + stride]);
+    }
+    out
+}
+
+/// Applies non-destructive display filters (grayscale, invert, brightness percentage delta).
+pub fn apply_pin_effects(src_bgra: &[u8], grayscale: bool, invert: bool, brightness_pct: i32) -> Vec<u8> {
+    let mut out = src_bgra.to_vec();
+    let bright_delta = (brightness_pct.clamp(-80, 120) as f32) * 2.55;
+    if !grayscale && !invert && brightness_pct == 0 {
+        return out;
+    }
+    for px in out.chunks_exact_mut(4) {
+        let mut b = px[0] as f32;
+        let mut g = px[1] as f32;
+        let mut r = px[2] as f32;
+        if grayscale {
+            let y = 0.299 * r + 0.587 * g + 0.114 * b;
+            r = y;
+            g = y;
+            b = y;
+        }
+        if invert {
+            r = 255.0 - r;
+            g = 255.0 - g;
+            b = 255.0 - b;
+        }
+        if brightness_pct != 0 {
+            r = (r + bright_delta).clamp(0.0, 255.0);
+            g = (g + bright_delta).clamp(0.0, 255.0);
+            b = (b + bright_delta).clamp(0.0, 255.0);
+        }
+        px[0] = b.round() as u8;
+        px[1] = g.round() as u8;
+        px[2] = r.round() as u8;
+    }
+    out
+}
+
+/// Stitches multiple BGRA images horizontally or vertically with a configurable pixel gap.
+pub fn stitch_pin_images(
+    images: &[(u32, u32, Vec<u8>)],
+    horizontal: bool,
+    gap: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    if images.is_empty() {
+        return None;
+    }
+    let gap = gap.min(64);
+    let (out_w, out_h) = if horizontal {
+        let w = images.iter().map(|i| i.0).sum::<u32>()
+            + gap * (images.len().saturating_sub(1) as u32);
+        let h = images.iter().map(|i| i.1).max().unwrap_or(1);
+        (w, h)
+    } else {
+        let w = images.iter().map(|i| i.0).max().unwrap_or(1);
+        let h = images.iter().map(|i| i.1).sum::<u32>()
+            + gap * (images.len().saturating_sub(1) as u32);
+        (w, h)
+    };
+    if out_w == 0 || out_h == 0 {
+        return None;
+    }
+    // White canvas background (opaque BGRA)
+    let mut out = vec![255u8; (out_w as usize) * (out_h as usize) * 4];
+    let mut cursor = 0u32;
+    for (iw, ih, buf) in images {
+        let ox = if horizontal { cursor } else { 0 };
+        let oy = if horizontal { 0 } else { cursor };
+        for y in 0..*ih {
+            let src_off = (y as usize) * (*iw as usize) * 4;
+            let dst_off = ((oy + y) as usize * (out_w as usize) + (ox as usize)) * 4;
+            let copy_bytes = (*iw as usize) * 4;
+            if src_off + copy_bytes <= buf.len() && dst_off + copy_bytes <= out.len() {
+                out[dst_off..dst_off + copy_bytes].copy_from_slice(&buf[src_off..src_off + copy_bytes]);
+            }
+        }
+        cursor += if horizontal { *iw + gap } else { *ih + gap };
+    }
+    Some((out_w, out_h, out))
 }
 
 pub fn ocr_is_available() -> bool {
@@ -1818,5 +2179,45 @@ mod tests {
         stitcher.sync_horizontal_bounds(&mut cur_x, 100, w + 60, &f1_wide);
         assert_eq!(stitcher.width, w + 60);
         assert_eq!(stitcher.stitched.len(), ((w + 60) as usize) * 320 * 4);
+    }
+
+    #[test]
+    fn pin_image_transforms_effects_and_stitch_work() {
+        // 2x3 image
+        let src = vec![
+            10, 20, 30, 255, 40, 50, 60, 255,
+            70, 80, 90, 255, 100, 110, 120, 255,
+            130, 140, 150, 255, 160, 170, 180, 255,
+        ];
+        let (rw, rh, cw) = rotate_bgra_cw(2, 3, &src);
+        assert_eq!((rw, rh), (3, 2));
+        let (bw, bh, back) = rotate_bgra_ccw(rw, rh, &cw);
+        assert_eq!((bw, bh), (2, 3));
+        assert_eq!(back, src);
+
+        let fh = flip_bgra_h(2, 3, &src);
+        assert_eq!(flip_bgra_h(2, 3, &fh), src);
+        let fv = flip_bgra_v(2, 3, &src);
+        assert_eq!(flip_bgra_v(2, 3, &fv), src);
+
+        let inv = apply_pin_effects(&src, false, true, 0);
+        assert_eq!(inv[0], 245);
+        assert_eq!(inv[1], 235);
+        assert_eq!(inv[2], 225);
+
+        let (sw, sh, stitched) = stitch_pin_images(&[(2, 3, src.clone()), (2, 3, src)], true, 2).unwrap();
+        assert_eq!((sw, sh), (6, 3));
+        assert_eq!(stitched.len(), 6 * 3 * 4);
+    }
+
+    #[test]
+    fn ocr_table_formatter_groups_columns_with_tabs() {
+        let boxes = vec![
+            OcrWordBox { text: "Name".into(), x: 10.0, y: 10.0, w: 30.0, h: 14.0, line_idx: 0 },
+            OcrWordBox { text: "Size".into(), x: 120.0, y: 11.0, w: 30.0, h: 14.0, line_idx: 0 },
+            OcrWordBox { text: "foo.png".into(), x: 10.0, y: 36.0, w: 40.0, h: 14.0, line_idx: 1 },
+            OcrWordBox { text: "12 KB".into(), x: 120.0, y: 36.0, w: 35.0, h: 14.0, line_idx: 1 },
+        ];
+        assert_eq!(format_ocr_as_table(&boxes), "Name\tSize\r\nfoo.png\t12 KB");
     }
 }

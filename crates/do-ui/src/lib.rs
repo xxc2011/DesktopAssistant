@@ -6,6 +6,8 @@ pub mod menu;
 pub mod monitor_metrics_window;
 pub mod overlay;
 pub mod overlay_widgets;
+pub mod pin_window;
+pub mod recorder_window;
 pub mod screenshot_window;
 pub mod search_window;
 pub mod settings_window;

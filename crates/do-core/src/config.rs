@@ -2482,6 +2482,34 @@ pub struct ScreenshotCfg {
     pub fullscreen_hotkey: String,
     #[serde(default = "default_shot_win_hk")]
     pub window_hotkey: String,
+    // Pin window defaults & hotkeys
+    #[serde(default = "default_true")]
+    pub pin_default_topmost: bool,
+    #[serde(default = "default_true")]
+    pub pin_default_shadow: bool,
+    #[serde(default = "default_pin_wheel_step")]
+    pub pin_wheel_step: i32,
+    #[serde(default = "default_pin_passthrough_hk")]
+    pub pin_passthrough_hotkey: String,
+    #[serde(default = "default_pin_toggle_all_hk")]
+    pub pin_toggle_all_hotkey: String,
+    // Screen recording defaults & hotkeys
+    #[serde(default = "default_rec_hk")]
+    pub rec_hotkey: String,
+    #[serde(default = "default_rec_mode")]
+    pub rec_mode: String,
+    #[serde(default = "default_rec_format")]
+    pub rec_format: String,
+    #[serde(default = "default_rec_fps")]
+    pub rec_fps: i32,
+    #[serde(default = "default_true")]
+    pub rec_system_audio: bool,
+    #[serde(default = "default_true")]
+    pub rec_mic_audio: bool,
+    #[serde(default = "default_true")]
+    pub rec_include_cursor: bool,
+    #[serde(default)]
+    pub rec_save_dir: String,
 }
 
 fn default_shot_hk() -> String {
@@ -2492,6 +2520,27 @@ fn default_shot_full_hk() -> String {
 }
 fn default_shot_win_hk() -> String {
     "Ctrl+Alt+Z".to_string()
+}
+fn default_pin_wheel_step() -> i32 {
+    10
+}
+fn default_pin_passthrough_hk() -> String {
+    "Ctrl+Alt+P".to_string()
+}
+fn default_pin_toggle_all_hk() -> String {
+    "Ctrl+Alt+O".to_string()
+}
+fn default_rec_hk() -> String {
+    "Ctrl+Alt+G".to_string()
+}
+fn default_rec_mode() -> String {
+    "normal".to_string()
+}
+fn default_rec_format() -> String {
+    "mp4".to_string()
+}
+fn default_rec_fps() -> i32 {
+    24
 }
 fn default_shot_name() -> String {
     "截图_{yyyy}{MM}{dd}_{HH}{mm}{ss}".to_string()
@@ -2530,6 +2579,19 @@ impl Default for ScreenshotCfg {
             ocr_success_tip: true,
             fullscreen_hotkey: default_shot_full_hk(),
             window_hotkey: default_shot_win_hk(),
+            pin_default_topmost: true,
+            pin_default_shadow: true,
+            pin_wheel_step: 10,
+            pin_passthrough_hotkey: default_pin_passthrough_hk(),
+            pin_toggle_all_hotkey: default_pin_toggle_all_hk(),
+            rec_hotkey: default_rec_hk(),
+            rec_mode: default_rec_mode(),
+            rec_format: default_rec_format(),
+            rec_fps: 24,
+            rec_system_audio: true,
+            rec_mic_audio: true,
+            rec_include_cursor: true,
+            rec_save_dir: String::new(),
         }
     }
 }

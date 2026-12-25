@@ -10,6 +10,7 @@ pub mod monitor;
 pub mod net;
 pub mod ntp;
 pub mod pawnio;
+pub mod recorder;
 pub mod reminders;
 pub mod shutdown;
 pub mod space_scanner;

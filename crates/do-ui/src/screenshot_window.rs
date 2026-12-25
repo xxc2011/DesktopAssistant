@@ -51,7 +51,7 @@ fn prompt_alpha(elapsed_secs: f32) -> f32 {
     }
 }
 
-const ANNOT_COLORS: &[(&str, Rgba)] = &[
+pub(crate) const ANNOT_COLORS: &[(&str, Rgba)] = &[
     ("#E53935", Rgba::rgb(0xE5, 0x39, 0x35)),
     ("#FB8C00", Rgba::rgb(0xFB, 0x8C, 0x00)),
     ("#FDD835", Rgba::rgb(0xFD, 0xD8, 0x35)),
@@ -63,7 +63,7 @@ const ANNOT_COLORS: &[(&str, Rgba)] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolKind {
+pub(crate) enum ToolKind {
     None,
     Rect,
     Ellipse,
@@ -75,7 +75,7 @@ enum ToolKind {
 }
 
 #[derive(Debug, Clone)]
-enum Annotation {
+pub(crate) enum Annotation {
     Rect { x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba, width: f32 },
     Ellipse { x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba, width: f32 },
     Arrow { x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba, width: f32 },
@@ -99,6 +99,7 @@ pub struct ScreenshotResult {
     pub updated_width: i32,
     pub disable_ocr_tip: bool,
     pub translate_text: Option<String>,
+    pub record_region: Option<(i32, i32, u32, u32)>,
 }
 
 struct LongDoc {
@@ -130,6 +131,7 @@ struct ShotState {
     done: bool,
     disable_ocr_tip: bool,
     translate_text: Option<String>,
+    record_region: Option<(i32, i32, u32, u32)>,
     opened_at: std::time::Instant,
 }
 
@@ -175,6 +177,7 @@ fn run_screenshot_editor(
             done: false,
             disable_ocr_tip: false,
             translate_text: None,
+            record_region: None,
             opened_at: std::time::Instant::now(),
         });
         let st_ptr = &mut *st as *mut ShotState;
@@ -216,6 +219,7 @@ fn run_screenshot_editor(
             updated_width: st.stroke_w,
             disable_ocr_tip: st.disable_ocr_tip,
             translate_text: st.translate_text,
+            record_region: st.record_region,
         })
     }
 }
@@ -1771,6 +1775,10 @@ unsafe extern "system" fn shot_wnd_proc(
                 }
                 return LRESULT(0);
             }
+            if vk == 0x47 && st.text_edit.is_none() {
+                action_record(st);
+                return LRESULT(0);
+            }
         }
         WM_LBUTTONDOWN => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
@@ -2024,6 +2032,8 @@ fn handle_toolbar_click(st: &mut ShotState, cmd: &str) {
         "clear" => {
             st.annotations.clear();
         }
+        "pin" => action_pin(st),
+        "record" => action_record(st),
         "ocr" => action_ocr(st),
         "translate" => action_ocr_translate(st),
         "copy" => action_copy(st),
@@ -2212,7 +2222,7 @@ fn render_export_bgra(st: &ShotState) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, bgra))
 }
 
-fn rasterize_annotations_into_bgra(
+pub(crate) fn rasterize_annotations_into_bgra(
     anns: &[Annotation],
     ox: f32,
     oy: f32,
@@ -2312,6 +2322,48 @@ fn action_save_as(st: &mut ShotState) {
                 st.done = true;
             }
         }
+    }
+}
+
+fn action_pin(st: &mut ShotState) {
+    commit_text_edit(st);
+    let Some((w, h, bgra)) = render_export_bgra(st) else {
+        return;
+    };
+    let (rx, ry) = if let Some(ref doc) = st.long_doc {
+        (doc.view_rect.x.round() as i32, doc.view_rect.y.round() as i32)
+    } else if let Some(sel) = st.sel {
+        (sel.x.round() as i32, sel.y.round() as i32)
+    } else {
+        (0, 0)
+    };
+    let ax = st.screen.bounds.x + rx;
+    let ay = st.screen.bounds.y + ry;
+    st.done = true;
+    unsafe {
+        let _ = ShowWindow(st.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+    }
+    crate::pin_window::spawn_pin(w, h, bgra, ax, ay, st.cfg.clone());
+}
+
+fn action_record(st: &mut ShotState) {
+    commit_text_edit(st);
+    let rect = if let Some(ref doc) = st.long_doc {
+        Some(doc.view_rect)
+    } else {
+        st.sel
+    };
+    let Some(r) = rect else {
+        return;
+    };
+    let rx = st.screen.bounds.x + r.x.round().max(0.0) as i32;
+    let ry = st.screen.bounds.y + r.y.round().max(0.0) as i32;
+    let rw = (r.w.round() as u32).max(32);
+    let rh = (r.h.round() as u32).max(24);
+    st.record_region = Some((rx, ry, rw, rh));
+    st.done = true;
+    unsafe {
+        let _ = ShowWindow(st.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
     }
 }
 
@@ -2607,6 +2659,8 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
     let actions: &[(&str, &str)] = &[
         ("undo", tr("撤销", "Undo")),
         ("clear", tr("清空", "Clear")),
+        ("pin", tr("📌 贴图", "📌 Pin")),
+        ("record", tr("🎥 录屏", "🎥 Rec")),
         ("ocr", tr("📝 识字", "📝 OCR")),
         ("translate", tr("🌐 翻译", "🌐 Trans")),
         ("copy", tr("复制", "Copy")),
@@ -2616,7 +2670,7 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
     ];
 
     let sc = crate::d2d::effective_scale(st.hwnd);
-    let bar_w = 796.0f32 * sc;
+    let bar_w = 900.0f32 * sc;
     let bar_h = 66.0f32 * sc;
     let bx = (sel.x + sel.w - bar_w).max(8.0 * sc).min((sw - bar_w - 8.0 * sc).max(8.0 * sc));
     let by = if sel.y + sel.h + bar_h + 10.0 * sc <= sh {
@@ -2648,7 +2702,7 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
     cx += 8.0 * sc;
     for &(cmd, lbl) in actions {
         let bw = match cmd {
-            "ocr" => 64.0 * sc,
+            "pin" | "record" | "ocr" => 64.0 * sc,
             "translate" => 70.0 * sc,
             "close" => 28.0 * sc,
             "finish" => 50.0 * sc,
@@ -2657,6 +2711,10 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
         let rc = RectF::new(cx, ry1, bw, bh1);
         if cmd == "finish" {
             p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0 * sc, Rgba::rgb(0x1E, 0x9E, 0x62));
+        } else if cmd == "pin" {
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0 * sc, Rgba::rgb(0x0D, 0x94, 0x88));
+        } else if cmd == "record" {
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0 * sc, Rgba::rgb(0xE1, 0x1D, 0x48));
         } else if cmd == "ocr" {
             p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 5.0 * sc, Rgba::rgb(0x25, 0x63, 0xEB));
         } else if cmd == "translate" {
@@ -2692,7 +2750,7 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
     }
 }
 
-fn draw_annotation_live_buf(
+pub(crate) fn draw_annotation_live_buf(
     p: &Painter,
     buf_w: u32,
     buf_h: u32,
@@ -2742,7 +2800,7 @@ fn draw_annotation_live(p: &Painter, screen: &CapturedScreen, ann: &Annotation, 
     draw_annotation_live_buf(p, screen.width, screen.height, &screen.bgra, 0.0, 0.0, ann, ox, oy);
 }
 
-fn draw_annotation(p: &Painter, ann: &Annotation, ox: f32, oy: f32) {
+pub(crate) fn draw_annotation(p: &Painter, ann: &Annotation, ox: f32, oy: f32) {
     match ann {
         Annotation::Rect { x0, y0, x1, y1, color, width } => {
             p.stroke_rounded_rect(

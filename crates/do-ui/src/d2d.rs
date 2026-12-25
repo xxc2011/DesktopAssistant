@@ -442,6 +442,14 @@ impl LayeredSurface {
         }
     }
 
+    pub fn width(&self) -> i32 {
+        self.width
+    }
+
+    pub fn height(&self) -> i32 {
+        self.height
+    }
+
     pub fn resize(&mut self, width: i32, height: i32) -> Result<()> {
         let w = width.max(1);
         let h = height.max(1);

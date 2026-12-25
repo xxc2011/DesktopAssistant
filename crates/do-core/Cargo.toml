@@ -21,6 +21,7 @@ flate2.workspace = true
 zip.workspace = true
 image.workspace = true
 regex.workspace = true
+rqrr.workspace = true
 uuid.workspace = true
 windows.workspace = true
 windows-core.workspace = true

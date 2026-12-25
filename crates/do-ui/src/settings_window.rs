@@ -248,6 +248,9 @@ pub fn show_settings_window(
             initial_cfg.screenshot.hotkey.clone(),
             initial_cfg.screenshot.fullscreen_hotkey.clone(),
             initial_cfg.screenshot.window_hotkey.clone(),
+            initial_cfg.screenshot.rec_hotkey.clone(),
+            initial_cfg.screenshot.pin_toggle_all_hotkey.clone(),
+            initial_cfg.screenshot.pin_passthrough_hotkey.clone(),
             initial_cfg.auto_clicker.toggle_hotkey.clone(),
             initial_cfg.auto_clicker.lock_hotkey.clone(),
             initial_cfg.quick_actions.screen_off_hotkey.clone(),
@@ -647,6 +650,9 @@ fn get_hotkey_value(st: &SettingsState, id: &str) -> String {
         "hk_shot" => st.cfg.screenshot.hotkey.clone(),
         "hk_shot_full" => st.cfg.screenshot.fullscreen_hotkey.clone(),
         "hk_shot_win" => st.cfg.screenshot.window_hotkey.clone(),
+        "hk_rec" => st.cfg.screenshot.rec_hotkey.clone(),
+        "hk_pin_all" => st.cfg.screenshot.pin_toggle_all_hotkey.clone(),
+        "hk_pin_pass" => st.cfg.screenshot.pin_passthrough_hotkey.clone(),
         "hk_qa_screen_off" => st.cfg.quick_actions.screen_off_hotkey.clone(),
         "hk_qa_boss" => st.cfg.quick_actions.boss_key_hotkey.clone(),
         "hk_translate" => st.cfg.translate.hotkey.clone(),
@@ -671,6 +677,9 @@ fn set_hotkey_value(st: &mut SettingsState, id: &str, val: &str) {
         "hk_shot" => st.cfg.screenshot.hotkey = val.to_string(),
         "hk_shot_full" => st.cfg.screenshot.fullscreen_hotkey = val.to_string(),
         "hk_shot_win" => st.cfg.screenshot.window_hotkey = val.to_string(),
+        "hk_rec" => st.cfg.screenshot.rec_hotkey = val.to_string(),
+        "hk_pin_all" => st.cfg.screenshot.pin_toggle_all_hotkey = val.to_string(),
+        "hk_pin_pass" => st.cfg.screenshot.pin_passthrough_hotkey = val.to_string(),
         "hk_qa_screen_off" => st.cfg.quick_actions.screen_off_hotkey = val.to_string(),
         "hk_qa_boss" => st.cfg.quick_actions.boss_key_hotkey = val.to_string(),
         "hk_translate" => st.cfg.translate.hotkey = val.to_string(),
@@ -1136,6 +1145,36 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "s_autosave" => st.cfg.screenshot.auto_save = !st.cfg.screenshot.auto_save,
         "s_copy" => st.cfg.screenshot.copy_to_clipboard = !st.cfg.screenshot.copy_to_clipboard,
         "s_cursor" => st.cfg.screenshot.include_cursor = !st.cfg.screenshot.include_cursor,
+        "s_pin_top" => st.cfg.screenshot.pin_default_topmost = !st.cfg.screenshot.pin_default_topmost,
+        "s_pin_shadow" => st.cfg.screenshot.pin_default_shadow = !st.cfg.screenshot.pin_default_shadow,
+        "s_rec_mode_cycle" => {
+            st.cfg.screenshot.rec_mode = if st.cfg.screenshot.rec_mode.eq_ignore_ascii_case("quick") {
+                "normal".to_string()
+            } else {
+                "quick".to_string()
+            };
+        }
+        "s_rec_fmt_cycle" => {
+            st.cfg.screenshot.rec_format = if st.cfg.screenshot.rec_format.eq_ignore_ascii_case("gif") {
+                "mp4".to_string()
+            } else {
+                "gif".to_string()
+            };
+        }
+        "s_rec_fps_cycle" => {
+            let opts = [5, 16, 24, 30, 60];
+            let pos = opts.iter().position(|&v| v == st.cfg.screenshot.rec_fps).unwrap_or(2);
+            st.cfg.screenshot.rec_fps = opts[(pos + 1) % opts.len()];
+        }
+        "s_rec_sys_audio" => st.cfg.screenshot.rec_system_audio = !st.cfg.screenshot.rec_system_audio,
+        "s_rec_mic_audio" => st.cfg.screenshot.rec_mic_audio = !st.cfg.screenshot.rec_mic_audio,
+        "s_rec_cursor" => st.cfg.screenshot.rec_include_cursor = !st.cfg.screenshot.rec_include_cursor,
+        "s_rec_browse_dir" => {
+            if let Some(d) = dialogs::pick_folder_dialog_owned(st.hwnd, tr("选择录屏保存目录", "Select Recording Output Folder")) {
+                st.cfg.screenshot.rec_save_dir = d.to_string_lossy().into_owned();
+            }
+        }
+        "s_rec_default_dir" => st.cfg.screenshot.rec_save_dir.clear(),
         "s_browse_dir" => {
             if let Some(d) = dialogs::pick_folder_dialog_owned(st.hwnd, t("选择截图保存目录")) {
                 st.cfg.screenshot.save_dir = d.to_string_lossy().into_owned();
@@ -2616,6 +2655,9 @@ fn check_all_hotkey_conflicts(st: &mut SettingsState, clipboard_only: bool) {
         specs.push((t("区域截图（长截屏）").to_string(), st.cfg.screenshot.hotkey.clone()));
         specs.push((t("全屏截图").to_string(), st.cfg.screenshot.fullscreen_hotkey.clone()));
         specs.push((t("窗口截图").to_string(), st.cfg.screenshot.window_hotkey.clone()));
+        specs.push((tr("区域录屏", "Screen Recording").to_string(), st.cfg.screenshot.rec_hotkey.clone()));
+        specs.push((tr("显隐全部贴图", "Toggle All Pins").to_string(), st.cfg.screenshot.pin_toggle_all_hotkey.clone()));
+        specs.push((tr("切换贴图穿透", "Toggle Pin Click-Through").to_string(), st.cfg.screenshot.pin_passthrough_hotkey.clone()));
     } else {
         for (i, s) in st.cfg.clipboard.slot_hotkeys.iter().enumerate() {
             specs.push((format!("{} {}", t("倒数第"), i + 1), s.clone()));
@@ -3335,6 +3377,33 @@ fn draw_tab_screenshot(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
     let jq = st.cfg.screenshot.jpg_quality;
     slider_row(p, st, "jpg_q", t("JPG 质量"), jq as f64, 30.0, 100.0, &format!("{}", jq), lx, &mut ly, cw);
 
+    section_title(p, &pal, tr("贴图与录屏设置", "Pin & Screen Recording"), lx, &mut ly, cw);
+    hotkey_row(p, st, "hk_rec", tr("区域录屏热键", "Screen Record Hotkey"), lx, &mut ly, cw);
+    hotkey_row(p, st, "hk_pin_all", tr("显示/隐藏全部贴图热键", "Show/Hide All Pins Hotkey"), lx, &mut ly, cw);
+    hotkey_row(p, st, "hk_pin_pass", tr("切换当前贴图鼠标穿透", "Toggle Pin Click-Through"), lx, &mut ly, cw);
+    let rdir_def = format!("{}{}", tr("同截图目录：", "Same as Screenshots: "), screenshot::resolve_dir(&st.cfg.screenshot).display());
+    let cur_rdir = st.cfg.screenshot.rec_save_dir.clone();
+    value_box(p, st, "s_rec_browse_dir", tr("录屏保存目录（点击选择）", "Recording Folder (Click)"), &cur_rdir, &rdir_def, lx, &mut ly, cw - 68.0);
+    button_rect(p, st, "s_rec_default_dir", t("默认"), false, lx + cw - 62.0, ly - 34.0, 62.0, 28.0);
+
+    let rmode_lbl = if st.cfg.screenshot.rec_mode.eq_ignore_ascii_case("quick") {
+        tr("录屏模式：快速录制（直接保存） ▾", "Record Mode: Quick (Save Directly) ▾")
+    } else {
+        tr("录屏模式：普通录制（预览剪辑导出） ▾", "Record Mode: Normal (Preview & Trim) ▾")
+    };
+    button_rect(p, st, "s_rec_mode_cycle", rmode_lbl, false, lx, ly, cw, 28.0);
+    ly += 34.0;
+    let rfmt_lbl = if st.cfg.screenshot.rec_format.eq_ignore_ascii_case("gif") {
+        tr("默认格式：GIF 动图 ▾", "Default Format: GIF ▾")
+    } else {
+        tr("默认格式：MP4 视频 ▾", "Default Format: MP4 ▾")
+    };
+    let rfps_lbl = format!("{} {} FPS ▾", tr("默认帧率：", "Default FPS:"), st.cfg.screenshot.rec_fps);
+    let half_w = ((cw - 8.0) * 0.5).max(110.0);
+    button_rect(p, st, "s_rec_fmt_cycle", rfmt_lbl, false, lx, ly, half_w, 28.0);
+    button_rect(p, st, "s_rec_fps_cycle", &rfps_lbl, false, lx + half_w + 8.0, ly, half_w, 28.0);
+    ly += 36.0;
+
     section_title(p, &pal, t("标注与行为"), rx, &mut ry, cw);
     checkbox_row(p, st, "s_autosave", t("自动存盘（按左侧目录与文件名）"), st.cfg.screenshot.auto_save, rx, &mut ry, cw);
     checkbox_row(p, st, "s_copy", t("同时放进剪贴板（可直接 Ctrl+V）"), st.cfg.screenshot.copy_to_clipboard, rx, &mut ry, cw);
@@ -3356,6 +3425,14 @@ fn draw_tab_screenshot(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
     let mb = st.cfg.screenshot.mosaic_block;
     slider_row(p, st, "annot_w", t("线条粗细"), aw as f64, 1.0, 12.0, &format!("{} px", aw), rx, &mut ry, cw);
     slider_row(p, st, "mosaic_b", t("马赛克块大小"), mb as f64, 4.0, 40.0, &format!("{} px", mb), rx, &mut ry, cw);
+
+    section_title(p, &pal, tr("贴图与录屏选项", "Pin & Recording Options"), rx, &mut ry, cw);
+    checkbox_row(p, st, "s_pin_top", tr("贴图默认窗口置顶（显示在最前面）", "Pin windows always on top by default"), st.cfg.screenshot.pin_default_topmost, rx, &mut ry, cw);
+    checkbox_row(p, st, "s_pin_shadow", tr("贴图默认显示窗口阴影", "Pin windows show drop shadow by default"), st.cfg.screenshot.pin_default_shadow, rx, &mut ry, cw);
+    checkbox_row(p, st, "s_rec_sys_audio", tr("录屏默认录制系统声音（仅 MP4 含音频）", "Record system audio by default (MP4)"), st.cfg.screenshot.rec_system_audio, rx, &mut ry, cw);
+    checkbox_row(p, st, "s_rec_mic_audio", tr("录屏默认录制麦克风声音", "Record microphone audio by default"), st.cfg.screenshot.rec_mic_audio, rx, &mut ry, cw);
+    checkbox_row(p, st, "s_rec_cursor", tr("录屏时包含鼠标指针", "Include mouse cursor during recording"), st.cfg.screenshot.rec_include_cursor, rx, &mut ry, cw);
+    st.content_bottom_y = st.content_bottom_y.max(ly.max(ry) + st.scroll_y + 18.0);
 }
 
 fn draw_tab_clipboard(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {

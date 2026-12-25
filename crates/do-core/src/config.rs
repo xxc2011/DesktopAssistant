@@ -2446,8 +2446,6 @@ pub struct ScreenshotCfg {
     pub fullscreen_hotkey: String,
     #[serde(default = "default_shot_win_hk")]
     pub window_hotkey: String,
-    #[serde(default = "default_shot_scroll_hk")]
-    pub scroll_hotkey: String,
 }
 
 fn default_shot_hk() -> String {
@@ -2458,9 +2456,6 @@ fn default_shot_full_hk() -> String {
 }
 fn default_shot_win_hk() -> String {
     "Ctrl+Alt+Z".to_string()
-}
-fn default_shot_scroll_hk() -> String {
-    "Ctrl+Alt+F9".to_string()
 }
 fn default_shot_name() -> String {
     "截图_{yyyy}{MM}{dd}_{HH}{mm}{ss}".to_string()
@@ -2499,7 +2494,6 @@ impl Default for ScreenshotCfg {
             ocr_success_tip: true,
             fullscreen_hotkey: default_shot_full_hk(),
             window_hotkey: default_shot_win_hk(),
-            scroll_hotkey: default_shot_scroll_hk(),
         }
     }
 }

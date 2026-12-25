@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.20",
+  "version": "2.4.21",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.20",
-  "notes_zh": "1. 重磅新增「滚动长截屏」功能（默认全局热键 Ctrl+Alt+F9，支持在 设置 → 截图 中自定义与冲突检测，并在托盘菜单加入快捷入口）；2. 自研纵向帧重叠检测与流式无缝拼接算法，采用最长连续匹配带与水平修剪校验，可自动跳过吸顶导航栏、固定背景光晕与内嵌子滚动条/列表（最高支持 32768 px 拼接，到底自动保存）；3. 选区外配套 Direct2D 主题悬浮控制条，鼠标移入自动暂停滚屏方便点击「完成保存 (Enter)」或「取消 (Esc)」。",
-  "notes_en": "1. Added Scrolling Long Screenshot (default hotkey Ctrl+Alt+F9, customizable in Settings → Screenshot with conflict detection, plus tray menu entry); 2. Built vertical frame-overlap & streaming stitch engine with longest-contiguous-band matching and trimmed row verification to cleanly handle sticky navbars, fixed backdrop glows, and nested sub-scroll lists (up to 32,768 px tall, auto-saves at bottom); 3. Paired with a theme-matched Direct2D floating control HUD outside the capture area that pauses scrolling on hover for easy Finish (Enter) or Cancel (Esc)."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.21",
+  "notes_zh": "1. 「区域截图」与「滚动长截屏」重磅二合一为「区域截图（长截屏）」（沿用快捷键 Alt+Z 与托盘统一入口，精简独立热键）；2. 创新左键全控交互式拖拽滚屏：按住左键框选并下拉至窗口底部即可自动滚屏拼接（内部透明实时可见，不松开左键可随时左右改宽或上下调整/回退，不可滚动窗口自动保持），松开左键即刻进入标准截图编辑栏选择保存、复制、OCR 识字或翻译；3. 全新 64 分块文字防切半与静态底边自动剥离引擎，通吃 WPS / Word 浅底文档与现代吸顶网页，超长图支持编辑框内滚轮流畅预览并按全分辨率导出（最高 32768 px）。",
+  "notes_en": "1. Unified Region Capture and Scrolling Screenshot into \"Region / Scrolling Screenshot\" on Alt+Z (single hotkey & tray entry); 2. Added interactive Hold-Left-Click live drag-to-scroll capture: drag to select a region and pull toward the window bottom to scroll & stitch live (adjust width or pull up/down to pause/rewind freely while holding Left-Click), then release to open the standard annotation toolbar (Save, Copy, OCR, Translate); 3. Upgraded the vertical stitcher with 64-tile stroke protection, motion stabilization, and static bottom border trimming for WPS/Word/browsers, plus scrollable full-res preview up to 32,768 px."
 };

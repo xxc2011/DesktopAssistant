@@ -248,7 +248,6 @@ pub fn show_settings_window(
             initial_cfg.screenshot.hotkey.clone(),
             initial_cfg.screenshot.fullscreen_hotkey.clone(),
             initial_cfg.screenshot.window_hotkey.clone(),
-            initial_cfg.screenshot.scroll_hotkey.clone(),
             initial_cfg.auto_clicker.toggle_hotkey.clone(),
             initial_cfg.auto_clicker.lock_hotkey.clone(),
             initial_cfg.quick_actions.screen_off_hotkey.clone(),
@@ -648,7 +647,6 @@ fn get_hotkey_value(st: &SettingsState, id: &str) -> String {
         "hk_shot" => st.cfg.screenshot.hotkey.clone(),
         "hk_shot_full" => st.cfg.screenshot.fullscreen_hotkey.clone(),
         "hk_shot_win" => st.cfg.screenshot.window_hotkey.clone(),
-        "hk_shot_scroll" => st.cfg.screenshot.scroll_hotkey.clone(),
         "hk_qa_screen_off" => st.cfg.quick_actions.screen_off_hotkey.clone(),
         "hk_qa_boss" => st.cfg.quick_actions.boss_key_hotkey.clone(),
         "hk_translate" => st.cfg.translate.hotkey.clone(),
@@ -673,7 +671,6 @@ fn set_hotkey_value(st: &mut SettingsState, id: &str, val: &str) {
         "hk_shot" => st.cfg.screenshot.hotkey = val.to_string(),
         "hk_shot_full" => st.cfg.screenshot.fullscreen_hotkey = val.to_string(),
         "hk_shot_win" => st.cfg.screenshot.window_hotkey = val.to_string(),
-        "hk_shot_scroll" => st.cfg.screenshot.scroll_hotkey = val.to_string(),
         "hk_qa_screen_off" => st.cfg.quick_actions.screen_off_hotkey = val.to_string(),
         "hk_qa_boss" => st.cfg.quick_actions.boss_key_hotkey = val.to_string(),
         "hk_translate" => st.cfg.translate.hotkey = val.to_string(),
@@ -770,7 +767,6 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
                 st.cfg.screenshot.hotkey.clone(),
                 st.cfg.screenshot.fullscreen_hotkey.clone(),
                 st.cfg.screenshot.window_hotkey.clone(),
-                st.cfg.screenshot.scroll_hotkey.clone(),
                 st.cfg.auto_clicker.toggle_hotkey.clone(),
                 st.cfg.auto_clicker.lock_hotkey.clone(),
                 st.cfg.quick_actions.screen_off_hotkey.clone(),
@@ -2609,10 +2605,9 @@ fn check_all_hotkey_conflicts(st: &mut SettingsState, clipboard_only: bool) {
         specs.push((t("新建便条").to_string(), st.cfg.hotkeys.new_note.clone()));
         specs.push((t("新建格子").to_string(), st.cfg.hotkeys.new_box.clone()));
         specs.push((t("快速搜索").to_string(), st.cfg.hotkeys.search.clone()));
-        specs.push((t("区域截图").to_string(), st.cfg.screenshot.hotkey.clone()));
+        specs.push((t("区域截图（长截屏）").to_string(), st.cfg.screenshot.hotkey.clone()));
         specs.push((t("全屏截图").to_string(), st.cfg.screenshot.fullscreen_hotkey.clone()));
         specs.push((t("窗口截图").to_string(), st.cfg.screenshot.window_hotkey.clone()));
-        specs.push((t("滚动长截屏").to_string(), st.cfg.screenshot.scroll_hotkey.clone()));
     } else {
         for (i, s) in st.cfg.clipboard.slot_hotkeys.iter().enumerate() {
             specs.push((format!("{} {}", t("倒数第"), i + 1), s.clone()));
@@ -3306,10 +3301,9 @@ fn draw_tab_screenshot(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
 
     section_title(p, &pal, t("截图开关与快捷键"), lx, &mut ly, cw);
     checkbox_row(p, st, "s_enabled", t("启用截图（关掉后热键、托盘入口都不出现）"), st.cfg.screenshot.enabled, lx, &mut ly, cw);
-    hotkey_row(p, st, "hk_shot", t("区域截图热键"), lx, &mut ly, cw);
+    hotkey_row(p, st, "hk_shot", t("区域截图（长截屏）热键"), lx, &mut ly, cw);
     hotkey_row(p, st, "hk_shot_full", t("全屏截图热键"), lx, &mut ly, cw);
     hotkey_row(p, st, "hk_shot_win", t("窗口截图热键（智能识别）"), lx, &mut ly, cw);
-    hotkey_row(p, st, "hk_shot_scroll", t("滚动长截屏热键"), lx, &mut ly, cw);
 
     section_title(p, &pal, t("保存路径与格式"), lx, &mut ly, cw);
 

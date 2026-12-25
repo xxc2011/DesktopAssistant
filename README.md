@@ -1,6 +1,6 @@
 <div align="center">
 
-# Desktop Assistant (Rust Edition · v2.4.20)
+# Desktop Assistant (Rust Edition · v2.4.21)
 
 **Built purely in Rust + Win32 + Direct2D + WinRT · Single portable ~9.5 MB executable · Zero ads, zero telemetry, 100% local & privacy-first all-in-one Windows desktop suite.**
 

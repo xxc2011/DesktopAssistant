@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.20",
+    version: "v2.4.21",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.21.exe",
+    titleZh: "区域截图（长截屏）二合一（Alt+Z）· 按住左键实时拖拽滚屏 · WPS/网页通用防切字与静态底边剥离引擎",
+    titleEn: "Unified Region & Scrolling Screenshot (Alt+Z) · Live Hold-Drag Scrolling · Universal Anti-Split & Border-Trim Stitcher",
+    itemsZh: [
+      "区域与长截屏二合一：取消独立长截屏热键，统一升级为「区域截图（长截屏）」（快捷键 Alt+Z 与托盘统一入口）；普通区域画框松手即刻进入编辑，拉到窗口底部自动启动滚屏拼接。",
+      "左键全控交互式滚屏：按住左键画框期间内部 100% 透明透视，下拉到底自动滚屏、移回框内暂停、左右随时改宽、上拉可回退已拼接内容（不可滚窗体自动保持），松开左键直接弹出标准编辑工具栏（保存 / 复制 / OCR 识字 / 翻译 / 标注，超长图支持滚轮上下预览）。",
+      "跨应用通用拼接内核：升级 64 分块文字防切半校验、非阻塞画面停稳等待与静态底边/滚动条自动剥离，全面适配 WPS / Word 浅色文档、Chrome / Edge 与各类桌面客户端（最高支持 32,768 px）。"
+    ],
+    itemsEn: [
+      "Unified Region / Scrolling Screenshot (Alt+Z): Consolidated into one effortless workflow — release after dragging for an instant frozen region shot, or pull toward the window bottom to live-scroll and stitch.",
+      "Full Mouse-Hold Control: Inside the live frame stays transparent while holding Left-Click so you can resize width, pause inside the window, or pull up to rewind at any time; releasing immediately opens the standard editor (Save, Copy, OCR, Translate, Annotate, with mouse-wheel long preview).",
+      "Universal Cross-App Stitch Engine: Added 64-tile stroke-aware verification, non-blocking smooth-scroll settle detection, and automatic static bottom border trimming across WPS, Word, PDF viewers, and modern browsers (up to 32,768 px tall)."
+    ]
+  },
+  {
+    version: "v2.4.20",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.20.exe",
     titleZh: "重磅新增「滚动长截屏」（默认 Ctrl+Alt+F9）· 吸顶导航栏与内嵌滚动条智能穿透拼接 · Direct2D 悬浮控制条",
     titleEn: "Scrolling Long Screenshot (Ctrl+Alt+F9) · Sticky Header & Nested Scroll Resilient Stitching · Direct2D Control HUD",

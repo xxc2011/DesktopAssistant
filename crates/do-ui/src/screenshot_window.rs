@@ -4,28 +4,31 @@ use crate::overlay_widgets::RectF;
 use do_core::config::ScreenshotCfg;
 use do_core::i18n::tr;
 use do_core::native::{to_wide, try_force_foreground};
-use do_core::palette::{Palette, Rgba};
+use do_core::palette::Rgba;
 use do_core::screenshot::{self, CapturedScreen, OcrError, ScrollStitcher, ScrollStepOutcome};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, ScreenToClient, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, INPUT, INPUT_0,
     INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
-    GetCursorPos, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsIconic,
-    IsWindowVisible, KillTimer, LoadCursorW, RegisterClassW, SetCursor, SetCursorPos,
-    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-    GetMessageW, GWLP_USERDATA, HMENU, IDC_ARROW, IDC_CROSS, LWA_ALPHA, MSG, SW_SHOW,
-    SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
+    GetWindowLongW, GetWindowRect, GetWindowTextW, IsIconic, IsWindowVisible, KillTimer,
+    LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetLayeredWindowAttributes, SetTimer,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowLongW, ShowWindow, TranslateMessage,
+    WindowFromPoint, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GA_ROOT,
+    GWLP_USERDATA, GWL_EXSTYLE, HMENU, IDC_ARROW, IDC_CROSS, LWA_ALPHA, MSG, SW_SHOW,
+    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
+    WM_VSCROLL, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 fn prompt_font_for_height(screen_h: i32) -> f32 {
@@ -98,10 +101,19 @@ pub struct ScreenshotResult {
     pub translate_text: Option<String>,
 }
 
+struct LongDoc {
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
+    view_rect: RectF,
+    scroll_y: f32,
+}
+
 struct ShotState {
     hwnd: HWND,
     cfg: ScreenshotCfg,
     screen: CapturedScreen,
+    long_doc: Option<LongDoc>,
     surface: Option<HwndSurface>,
     sel: Option<RectF>,
     drag: DragMode,
@@ -121,8 +133,12 @@ struct ShotState {
     opened_at: std::time::Instant,
 }
 
-pub fn run_screenshot(cfg: &ScreenshotCfg) -> Option<ScreenshotResult> {
-    let screen = screenshot::capture_screen(cfg.include_cursor).ok()?;
+fn run_screenshot_editor(
+    cfg: &ScreenshotCfg,
+    screen: CapturedScreen,
+    initial_sel: Option<RectF>,
+    long_doc: Option<LongDoc>,
+) -> Option<ScreenshotResult> {
     let b = screen.bounds;
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -137,12 +153,14 @@ pub fn run_screenshot(cfg: &ScreenshotCfg) -> Option<ScreenshotResult> {
         let _ = RegisterClassW(&wc);
 
         let col = Rgba::from_hex(&cfg.annot_color).unwrap_or(ANNOT_COLORS[0].1);
+        let init_sel = long_doc.as_ref().map(|d| d.view_rect).or(initial_sel);
         let mut st = Box::new(ShotState {
             hwnd: HWND::default(),
             cfg: cfg.clone(),
             screen,
+            long_doc,
             surface: None,
-            sel: None,
+            sel: init_sel,
             drag: DragMode::None,
             tool: ToolKind::None,
             color_hex: cfg.annot_color.clone(),
@@ -289,6 +307,7 @@ fn play_shutter_sound() {
 
 #[derive(Debug, Clone)]
 struct WindowCandidate {
+    hwnd: HWND,
     rect: RectF, // virtual-screen local coordinates
     title: String,
 }
@@ -334,6 +353,9 @@ unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         cls.as_str(),
         "DesktopOrganizerOverlayWnd"
             | "DesktopOrganizerScreenshotWnd"
+            | "DesktopOrganizerScrollDragWnd"
+            | "DesktopOrganizerScrollPickWnd"
+            | "DesktopOrganizerScrollHudWnd"
             | "DeskHelpWinShotWnd"
             | "DeskHelpShotToastWnd"
             | "Progman"
@@ -382,6 +404,7 @@ unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     };
 
     ctx.out.push(WindowCandidate {
+        hwnd,
         rect: RectF::new(x0 as f32, y0 as f32, w as f32, h as f32),
         title: display_title,
     });
@@ -401,6 +424,7 @@ fn collect_window_candidates(screen: &CapturedScreen) -> Vec<WindowCandidate> {
     }
     // Fallback: whole virtual screen if cursor is over empty desktop
     ctx.out.push(WindowCandidate {
+        hwnd: HWND::default(),
         rect: RectF::new(0.0, 0.0, screen.width as f32, screen.height as f32),
         title: "整个桌面".to_string(),
     });
@@ -531,28 +555,401 @@ pub fn run_window_screenshot(cfg: &ScreenshotCfg) -> Option<std::path::PathBuf> 
 }
 
 const SCROLL_MAX_HEIGHT: u32 = 32_768;
-const TIMER_SCROLL_STEP: usize = 31;
-const TIMER_SCROLL_KEYS: usize = 32;
+const TIMER_SCROLL_DRAG: usize = 33;
 
-struct ScrollPickState {
-    screen: CapturedScreen,
-    surface: Option<HwndSurface>,
-    start: Option<(f32, f32)>,
-    sel: Option<RectF>,
-    dragging: bool,
-    picked: Option<RectF>,
-    done: bool,
-    opened_at: std::time::Instant,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrollDir {
+    None,
+    Down,
+    Up,
 }
 
-fn pick_scroll_region(include_cursor: bool) -> Option<(i32, i32, u32, u32)> {
-    let screen = screenshot::capture_screen(include_cursor).ok()?;
-    let b = screen.bounds;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettlePhase {
+    Idle,
+    WaitFirstProbe,
+    WaitStableProbe,
+}
+
+struct ScrollDragState {
+    hwnd: HWND,
+    bg_screen: CapturedScreen,
+    windows: Vec<WindowCandidate>,
+    hovered_win: Option<usize>,
+    target_win: Option<WindowCandidate>,
+    dragging: bool,
+    anchor_x: f32,
+    anchor_y: f32,
+    cur_x: f32,
+    cur_y: f32,
+    sel: Option<RectF>,
+    abs_x: i32,
+    abs_y: i32,
+    cap_w: u32,
+    cap_h: u32,
+    stitcher: Option<ScrollStitcher>,
+    last_dir: ScrollDir,
+    scroll_delta: i32,
+    settle_phase: SettlePhase,
+    next_tick: std::time::Instant,
+    first_probe: Option<Vec<u8>>,
+    settle_retries: u32,
+    cant_scroll: bool,
+    use_sendinput_fallback: bool,
+    layered: Option<crate::d2d::LayeredSurface>,
+    last_paint_rect: Option<(i32, i32, i32, i32, u32, u32, bool)>,
+    opened_at: std::time::Instant,
+    cancelled: bool,
+    done: bool,
+}
+
+fn find_deepest_child_at(root: HWND, screen_x: i32, screen_y: i32) -> HWND {
+    if root.is_invalid() {
+        return HWND::default();
+    }
+    let mut cur = root;
     unsafe {
+        for _ in 0..8 {
+            let mut pt = POINT { x: screen_x, y: screen_y };
+            if !ScreenToClient(cur, &mut pt).as_bool() {
+                break;
+            }
+            let next = ChildWindowFromPointEx(
+                cur,
+                pt,
+                CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+            );
+            if next.is_invalid() || next == cur {
+                break;
+            }
+            cur = next;
+        }
+    }
+    cur
+}
+
+fn dispatch_scroll_to_window(
+    target_top: HWND,
+    box_cx: i32,
+    box_cy: i32,
+    cursor_pt: POINT,
+    wheel_delta: i32,
+    prefer_sendinput: bool,
+) {
+    unsafe {
+        let lp = LPARAM(
+            ((box_cx as i16 as u16 as u32) as usize | (((box_cy as i16 as u16 as u32) as usize) << 16))
+                as isize,
+        );
+        let wp = WPARAM((((wheel_delta as i16 as u16 as usize) << 16)) & 0xFFFF_0000);
+
+        // If the user's cursor is currently inside the target scrollable child window (and our
+        // overlay has WS_EX_TRANSPARENT), SendInput routes natively to Chrome/UWP/WPS/Electron
+        // without ever touching the user's cursor position.
+        let deep_center = if !target_top.is_invalid() {
+            find_deepest_child_at(target_top, box_cx, box_cy)
+        } else {
+            WindowFromPoint(POINT { x: box_cx, y: box_cy })
+        };
+        let under_cursor = WindowFromPoint(cursor_pt);
+        let cursor_root = if !under_cursor.is_invalid() {
+            GetAncestor(under_cursor, GA_ROOT)
+        } else {
+            HWND::default()
+        };
+        let cursor_in_target = !target_top.is_invalid()
+            && (under_cursor == deep_center || cursor_root == target_top);
+
+        if prefer_sendinput && cursor_in_target {
+            let inp = INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: wheel_delta as u32,
+                        dwFlags: MOUSEEVENTF_WHEEL,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            let _ = SendInput(&[inp], std::mem::size_of::<INPUT>() as i32);
+            return;
+        }
+
+        if !deep_center.is_invalid() {
+            let _ = PostMessageW(deep_center, WM_MOUSEWHEEL, wp, lp);
+            if deep_center != target_top && !target_top.is_invalid() {
+                let _ = PostMessageW(target_top, WM_MOUSEWHEEL, wp, lp);
+            }
+        }
+        if prefer_sendinput && !deep_center.is_invalid() {
+            // Classic Win32 line-scroll fallback for controls that ignore posted WM_MOUSEWHEEL
+            let cmd = if wheel_delta < 0 { 1usize } else { 0usize }; // SB_LINEDOWN : SB_LINEUP
+            let _ = PostMessageW(deep_center, WM_VSCROLL, WPARAM(cmd), LPARAM(0));
+        }
+    }
+}
+
+fn enable_transparent_passthrough(hwnd: HWND) {
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as i32));
+    }
+}
+
+fn update_scroll_drag_rect(st: &mut ScrollDragState) {
+    let sw = st.bg_screen.width as f32;
+    let sh = st.bg_screen.height as f32;
+    let win_rc = st
+        .target_win
+        .as_ref()
+        .map(|w| w.rect)
+        .unwrap_or_else(|| RectF::new(0.0, 0.0, sw, sh));
+
+    let x0 = st.anchor_x.min(st.cur_x).clamp(0.0, (sw - 24.0).max(0.0));
+    let x1 = st.anchor_x.max(st.cur_x).clamp(x0 + 24.0, sw);
+    let sel_w = (x1 - x0).max(24.0);
+
+    let win_top = win_rc.y.clamp(0.0, (sh - 90.0).max(0.0));
+    let win_bot = (win_rc.y + win_rc.h - 14.0).clamp(win_top + 90.0, sh - 8.0);
+
+    let sel_y: f32;
+    let sel_h: f32;
+    if st.stitcher.is_none() {
+        // Initial box sizing: anchor_y to cur_y (clamped cleanly inside detected window)
+        let raw_y0 = st.anchor_y.min(st.cur_y).clamp(0.0, (sh - 24.0).max(0.0));
+        let raw_y1 = st.anchor_y.max(st.cur_y).clamp(raw_y0 + 24.0, win_bot.max(raw_y0 + 24.0));
+        sel_y = raw_y0;
+        sel_h = (raw_y1 - raw_y0).max(24.0);
+    } else {
+        // Once scrolling started, keep top anchor & vertical span locked cleanly inside window
+        // (unless user adjusts width or pulls back up inside the middle of the window to resize).
+        let locked_y0 = st.anchor_y.clamp(win_top, (win_bot - 80.0).max(win_top));
+        let max_h = (win_bot - locked_y0).max(80.0);
+        sel_y = locked_y0;
+        if st.cur_y >= locked_y0 + 80.0 && st.cur_y < win_bot - 46.0 {
+            sel_h = (st.cur_y - locked_y0).clamp(80.0, max_h);
+        } else {
+            sel_h = max_h;
+        }
+    }
+
+    st.sel = Some(RectF::new(x0, sel_y, sel_w, sel_h));
+    st.abs_x = st.bg_screen.bounds.x + x0.round() as i32;
+    st.abs_y = st.bg_screen.bounds.y + sel_y.round() as i32;
+    st.cap_w = sel_w.round().max(24.0) as u32;
+    st.cap_h = sel_h.round().max(24.0) as u32;
+}
+
+fn determine_scroll_intent(st: &ScrollDragState) -> ScrollDir {
+    let Some(sel) = st.sel else {
+        return ScrollDir::None;
+    };
+    if sel.w < 60.0 || sel.h < 60.0 {
+        return ScrollDir::None;
+    }
+    let sh = st.bg_screen.height as f32;
+    let win_rc = st
+        .target_win
+        .as_ref()
+        .map(|w| w.rect)
+        .unwrap_or_else(|| RectF::new(0.0, 0.0, st.bg_screen.width as f32, sh));
+    let win_top = win_rc.y.clamp(0.0, (sh - 90.0).max(0.0));
+    let win_bot = (win_rc.y + win_rc.h - 14.0).clamp(win_top + 90.0, sh - 8.0);
+
+    unsafe {
+        if GetAsyncKeyState(0x28) < 0 {
+            return ScrollDir::Down;
+        }
+        if GetAsyncKeyState(0x26) < 0 {
+            return ScrollDir::Up;
+        }
+    }
+
+    let down_trigger = (win_bot - 46.0).max(sel.y + 100.0);
+    if st.cur_y >= down_trigger {
+        return ScrollDir::Down;
+    }
+    if st.cur_y <= win_top + 40.0 || (st.stitcher.is_some() && st.cur_y < sel.y - 14.0) {
+        return ScrollDir::Up;
+    }
+    ScrollDir::None
+}
+
+fn paint_scroll_drag_overlay(st: &mut ScrollDragState) {
+    let Some(ref surf) = st.layered else { return };
+    let sw = st.bg_screen.width as f32;
+    let sh = st.bg_screen.height as f32;
+
+    if let Ok(rt) = surf.begin_draw() {
+        let p = Painter::new(&rt);
+        let dim = Rgba::argb(92, 0, 0, 0);
+
+        if let Some(sel) = st.sel {
+            // Paint dim STRICTLY outside `sel`, leaving inside 100% transparent (alpha=0) so the
+            // real scrolling window underneath shines through live at 60 FPS!
+            p.fill_rect(0.0, 0.0, sw, sel.y, dim);
+            p.fill_rect(0.0, sel.y + sel.h, sw, (sh - (sel.y + sel.h)).max(0.0), dim);
+            p.fill_rect(0.0, sel.y, sel.x, sel.h, dim);
+            p.fill_rect(sel.x + sel.w, sel.y, (sw - (sel.x + sel.w)).max(0.0), sel.h, dim);
+
+            // Draw crisp 2.5px border strictly OUTSIDE `sel` so capture_region_bgra never catches it
+            let border_col = if st.cant_scroll {
+                Rgba::rgb(0xF5, 0x9E, 0x0B)
+            } else {
+                Rgba::rgb(0x3B, 0x82, 0xF6)
+            };
+            p.stroke_rounded_rect(
+                (sel.x - 2.0).max(0.0),
+                (sel.y - 2.0).max(0.0),
+                (sel.w + 4.0).min(sw),
+                (sel.h + 4.0).min(sh),
+                2.0,
+                border_col,
+                2.5,
+                false,
+            );
+
+            // Status pill outside the capture rectangle
+            let (frames, total_h) = st
+                .stitcher
+                .as_ref()
+                .map(|s| (s.frame_count, s.total_height))
+                .unwrap_or((1, st.cap_h));
+            let win_name: String = st
+                .target_win
+                .as_ref()
+                .map(|w| w.title.chars().take(16).collect())
+                .unwrap_or_default();
+            let status = if st.cant_scroll {
+                format!(
+                    "⚠ {} · {}×{} px · {}",
+                    tr("已到达边界 / 不可滚动", "At edge / not scrollable"),
+                    st.cap_w,
+                    total_h,
+                    tr("松开左键进入编辑", "Release to edit")
+                )
+            } else if st.stitcher.is_some() {
+                format!(
+                    "📜 {} {} · {}×{} px · {}",
+                    tr("已拼接", "Frames"),
+                    frames,
+                    st.cap_w,
+                    total_h,
+                    tr("拉到底部继续滚 / 改宽 / 松开左键编辑", "Pull edge to scroll / resize / release to edit")
+                )
+            } else {
+                format!(
+                    "{}{} · {}×{} px · {}",
+                    if win_name.is_empty() { String::new() } else { format!("[{}] ", win_name) },
+                    tr("实时选区", "Region"),
+                    st.cap_w,
+                    st.cap_h,
+                    tr("拉至窗口底部自动滚屏，松开左键编辑", "Pull to window bottom to scroll · Release to edit")
+                )
+            };
+            let bw = ((status.chars().count() as f32) * 8.2 + 28.0).clamp(240.0, sw - 24.0);
+            let bh = 28.0;
+            let bx = sel.x.clamp(8.0, (sw - bw - 8.0).max(8.0));
+            let by = if sel.y >= bh + 10.0 {
+                sel.y - bh - 6.0
+            } else if sel.y + sel.h + bh + 10.0 <= sh {
+                sel.y + sel.h + 6.0
+            } else {
+                8.0
+            };
+            p.fill_rounded_rect(bx, by, bw, bh, 6.0, Rgba::argb(232, 18, 22, 32));
+            p.stroke_rounded_rect(bx, by, bw, bh, 6.0, border_col, 1.0, false);
+            p.draw_text(
+                &status,
+                bx + 10.0,
+                by,
+                bw - 20.0,
+                bh,
+                11.5,
+                FontWeight::SemiBold,
+                Rgba::rgb(240, 246, 255),
+                TextAlign::Left,
+                true,
+                false,
+            );
+        } else {
+            // Pre-drag hover highlight: fill interior with alpha=2 (visually transparent, >=1 so
+            // WS_EX_LAYERED still captures WM_LBUTTONDOWN instead of clicking through to apps!).
+            let hit_clear = Rgba::argb(2, 0, 0, 0);
+            if let Some(cand) = st.hovered_win.and_then(|i| st.windows.get(i)) {
+                let r = cand.rect;
+                p.fill_rect(0.0, 0.0, sw, r.y, dim);
+                p.fill_rect(0.0, r.y + r.h, sw, (sh - (r.y + r.h)).max(0.0), dim);
+                p.fill_rect(0.0, r.y, r.x, r.h, dim);
+                p.fill_rect(r.x + r.w, r.y, (sw - (r.x + r.w)).max(0.0), r.h, dim);
+                p.fill_rect(r.x, r.y, r.w, r.h, hit_clear);
+                p.stroke_rounded_rect(r.x, r.y, r.w, r.h, 2.0, Rgba::rgb(0x3B, 0x82, 0xF6), 2.0, false);
+            } else {
+                p.fill_rect(0.0, 0.0, sw, sh, dim);
+            }
+
+            let alpha = prompt_alpha(st.opened_at.elapsed().as_secs_f32());
+            if alpha > 0.0 {
+                let tip = tr(
+                    "按住左键画框（松开即普通截图；拉至窗口底部自动滚屏长截，可随时改宽）· 右键 / Esc 取消",
+                    "Hold Left-Click & drag (release for region shot, or pull to window bottom to scroll & stitch) · Right-click / Esc cancel",
+                );
+                let fs = prompt_font_for_height(st.bg_screen.height as i32);
+                let scale = fs / 12.0;
+                let tw = (if do_core::i18n::is_en() { 760.0 } else { 700.0 }) * scale;
+                let tw = tw.min(sw - 32.0);
+                let th = 36.0 * scale;
+                let tx = (sw - tw) * 0.5;
+                let ty = (sh - th) * 0.5;
+                let bg_a = (225.0 * alpha).round().clamp(0.0, 255.0) as u8;
+                let fg_a = (255.0 * alpha).round().clamp(0.0, 255.0) as u8;
+                p.fill_rounded_rect(tx, ty, tw, th, 8.0, Rgba::argb(bg_a, 18, 22, 32));
+                p.draw_text(
+                    tip,
+                    tx + 12.0,
+                    ty,
+                    tw - 24.0,
+                    th,
+                    fs,
+                    FontWeight::SemiBold,
+                    Rgba::argb(fg_a, 238, 244, 255),
+                    TextAlign::Center,
+                    true,
+                    false,
+                );
+            }
+        }
+        let _ = surf.end_and_present(st.hwnd, st.bg_screen.bounds.x, st.bg_screen.bounds.y);
+    }
+}
+
+/// Unified Region & Scrolling Long Screenshot flow:
+/// 1. Hover smart-highlights windows; press Left Mouse Button and drag to size box.
+/// 2. While holding Left Button: drag down past the window bottom (or press Down) to
+///    scroll the identified window downward and live-stitch frames; pull up to rewind or
+///    scroll up; drag horizontally anytime to widen/narrow the capture width.
+/// 3. Release Left Button to open the standard screenshot editor toolbar (Save, Copy, OCR, Translate, Annotate).
+pub fn run_screenshot(cfg: &ScreenshotCfg) -> Option<ScreenshotResult> {
+    let bg_screen = screenshot::capture_screen(cfg.include_cursor).ok()?;
+    let b = bg_screen.bounds;
+    let windows = collect_window_candidates(&bg_screen);
+    let initial_hover = unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_ok() {
+            hit_window_candidate(&windows, (pt.x - b.x) as f32, (pt.y - b.y) as f32)
+        } else {
+            windows.first().map(|_| 0)
+        }
+    };
+
+    let (cancelled, final_stitcher, final_sel, _bg_for_editor) = unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
-        let cls = to_wide("DesktopOrganizerScrollPickWnd");
+        let cls = to_wide("DesktopOrganizerScrollDragWnd");
         let wc = WNDCLASSW {
-            lpfnWndProc: Some(scroll_pick_wnd_proc),
+            lpfnWndProc: Some(scroll_drag_wnd_proc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
             lpszClassName: PCWSTR(cls.as_ptr()),
@@ -560,22 +957,48 @@ fn pick_scroll_region(include_cursor: bool) -> Option<(i32, i32, u32, u32)> {
         };
         let _ = RegisterClassW(&wc);
 
-        let mut st = Box::new(ScrollPickState {
-            screen,
-            surface: None,
-            start: None,
-            sel: None,
+        let mut layered = crate::d2d::LayeredSurface::new(b.width, b.height).ok();
+        if let Some(ref l) = layered {
+            l.set_dpi(96.0);
+        }
+
+        let mut st = Box::new(ScrollDragState {
+            hwnd: HWND::default(),
+            bg_screen: bg_screen.clone(),
+            windows,
+            hovered_win: initial_hover,
+            target_win: None,
             dragging: false,
-            picked: None,
-            done: false,
+            anchor_x: 0.0,
+            anchor_y: 0.0,
+            cur_x: 0.0,
+            cur_y: 0.0,
+            sel: None,
+            abs_x: b.x,
+            abs_y: b.y,
+            cap_w: 0,
+            cap_h: 0,
+            stitcher: None,
+            last_dir: ScrollDir::None,
+            scroll_delta: -120,
+            settle_phase: SettlePhase::Idle,
+            next_tick: std::time::Instant::now(),
+            first_probe: None,
+            settle_retries: 0,
+            cant_scroll: false,
+            use_sendinput_fallback: false,
+            layered: layered.take(),
+            last_paint_rect: None,
             opened_at: std::time::Instant::now(),
+            cancelled: false,
+            done: false,
         });
-        let st_ptr = &mut *st as *mut ScrollPickState;
+        let st_ptr = &mut *st as *mut ScrollDragState;
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
             PCWSTR(cls.as_ptr()),
-            PCWSTR(to_wide("滚动长截屏选区").as_ptr()),
+            PCWSTR(to_wide("智能滚动长截屏").as_ptr()),
             WS_POPUP,
             b.x,
             b.y,
@@ -587,649 +1010,339 @@ fn pick_scroll_region(include_cursor: bool) -> Option<(i32, i32, u32, u32)> {
             None,
         )
         .ok()?;
-        st.surface = HwndSurface::new_unscaled(hwnd, b.width as u32, b.height as u32).ok();
+        st.hwnd = hwnd;
+        // Hide our guide border & dim overlay from GDI BitBlt / screen capture on Win10 2004+
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
-
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        try_force_foreground(hwnd);
-        let _ = SetFocus(hwnd);
-        let _ = SetTimer(hwnd, 2, 50, None);
-        let _ = InvalidateRect(hwnd, None, false);
+        paint_scroll_drag_overlay(&mut st);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetTimer(hwnd, TIMER_SCROLL_DRAG, 20, None);
 
         let mut msg = MSG::default();
         while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        let _ = KillTimer(hwnd, 2);
+        let _ = KillTimer(hwnd, TIMER_SCROLL_DRAG);
         let _ = DestroyWindow(hwnd);
+        (st.cancelled, st.stitcher.take(), st.sel, bg_screen)
+    };
 
-        let r = st.picked?;
-        let rx = r.x.round() as i32;
-        let ry = r.y.round() as i32;
-        let rw = r.w.round() as i32;
-        let rh = r.h.round() as i32;
-        if rw < 80 || rh < 80 {
+    if cancelled {
+        return None;
+    }
+
+    if let Some(stitcher) = final_stitcher {
+        let cap_w = stitcher.width;
+        let (long_bgra, long_h) = stitcher.finalize();
+        if cap_w < 8 || long_h < 8 || long_bgra.is_empty() {
             return None;
         }
-        Some((b.x + rx, b.y + ry, rw as u32, rh as u32))
+        let sw = _bg_for_editor.width as f32;
+        let sh = _bg_for_editor.height as f32;
+        let vw = (cap_w as f32).min((sw - 48.0).max(200.0));
+        let vh = (long_h as f32).min((sh - 120.0).max(200.0));
+        let vx = final_sel
+            .map(|r| r.x.clamp(16.0, (sw - vw - 16.0).max(16.0)))
+            .unwrap_or_else(|| (sw - vw) * 0.5);
+        let vy = ((sh - 90.0 - vh) * 0.5).max(16.0);
+        let long_doc = LongDoc {
+            width: cap_w,
+            height: long_h,
+            bgra: long_bgra,
+            view_rect: RectF::new(vx, vy, vw, vh),
+            scroll_y: 0.0,
+        };
+        return run_screenshot_editor(cfg, _bg_for_editor, None, Some(long_doc));
     }
+
+    // If user released Left Button without triggering scroll, open standard screenshot editor
+    // using the instant pre-overlay frozen capture (preserving menus/tooltips cleanly).
+    if let Some(sel) = final_sel {
+        if sel.w >= 12.0 && sel.h >= 12.0 {
+            return run_screenshot_editor(cfg, _bg_for_editor, Some(sel), None);
+        }
+    }
+    None
 }
 
-unsafe extern "system" fn scroll_pick_wnd_proc(
+unsafe extern "system" fn scroll_drag_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ScrollPickState;
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ScrollDragState;
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
     let st = &mut *ptr;
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
-        WM_TIMER => {
-            if wparam.0 == 2 {
-                if st.opened_at.elapsed().as_secs_f32() >= 5.0 {
-                    let _ = KillTimer(hwnd, 2);
+        WM_MOUSEMOVE => {
+            if !st.dragging {
+                let mx = (lparam.0 & 0xFFFF) as i16 as f32;
+                let my = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+                let hov = hit_window_candidate(&st.windows, mx, my);
+                if hov != st.hovered_win {
+                    st.hovered_win = hov;
+                    paint_scroll_drag_overlay(st);
                 }
-                let _ = InvalidateRect(hwnd, None, false);
-                return LRESULT(0);
             }
-        }
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(hwnd, &mut ps);
-            paint_scroll_pick(st);
-            let _ = EndPaint(hwnd, &mut ps);
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
             let mx = (lparam.0 & 0xFFFF) as i16 as f32;
             let my = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            st.start = Some((mx, my));
+            st.anchor_x = mx;
+            st.anchor_y = my;
+            st.cur_x = mx;
+            st.cur_y = my;
+            st.target_win = hit_window_candidate(&st.windows, mx, my)
+                .and_then(|idx| st.windows.get(idx).cloned());
             st.dragging = true;
-            st.sel = Some(RectF::new(mx, my, 1.0, 1.0));
-            let _ = SetCapture(hwnd);
-            let _ = InvalidateRect(hwnd, None, false);
-            return LRESULT(0);
-        }
-        WM_MOUSEMOVE => {
-            if st.dragging {
-                if let Some((sx, sy)) = st.start {
-                    let mx = (lparam.0 & 0xFFFF) as i16 as f32;
-                    let my = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-                    let x0 = sx.min(mx);
-                    let y0 = sy.min(my);
-                    let x1 = sx.max(mx);
-                    let y1 = sy.max(my);
-                    st.sel = Some(RectF::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0)));
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-            }
-            return LRESULT(0);
-        }
-        WM_LBUTTONUP => {
-            if st.dragging {
-                st.dragging = false;
-                let _ = ReleaseCapture();
-                if let Some(r) = st.sel {
-                    if r.w >= 80.0 && r.h >= 80.0 {
-                        st.picked = Some(r);
-                        st.done = true;
-                    } else {
-                        st.sel = None;
-                        st.start = None;
-                        let _ = InvalidateRect(hwnd, None, false);
-                    }
-                }
-            }
+            update_scroll_drag_rect(st);
+            enable_transparent_passthrough(hwnd);
+            paint_scroll_drag_overlay(st);
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
-            if st.dragging {
-                st.dragging = false;
-                let _ = ReleaseCapture();
-            }
+            st.cancelled = true;
             st.done = true;
             return LRESULT(0);
         }
         WM_KEYDOWN => {
             if (wparam.0 as u32) == 0x1B {
+                st.cancelled = true;
                 st.done = true;
                 return LRESULT(0);
             }
         }
-        _ => {}
-    }
-    DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-fn paint_scroll_pick(st: &mut ScrollPickState) {
-    let Some(surf) = st.surface.take() else { return };
-    if let Ok(rt) = surf.begin_draw(Rgba::rgb(0, 0, 0)) {
-        let p = Painter::new(&rt);
-        let sw = st.screen.width as f32;
-        let sh = st.screen.height as f32;
-        p.draw_bgra_bitmap(
-            0.0,
-            0.0,
-            sw,
-            sh,
-            st.screen.width,
-            st.screen.height,
-            &st.screen.bgra,
-            1.0,
-        );
-        let dim = Rgba::argb(120, 0, 0, 0);
-        if let Some(r) = st.sel {
-            p.fill_rect(0.0, 0.0, sw, r.y, dim);
-            p.fill_rect(0.0, r.y + r.h, sw, (sh - (r.y + r.h)).max(0.0), dim);
-            p.fill_rect(0.0, r.y, r.x, r.h, dim);
-            p.fill_rect(r.x + r.w, r.y, (sw - (r.x + r.w)).max(0.0), r.h, dim);
-            p.stroke_rounded_rect(r.x, r.y, r.w, r.h, 2.0, Rgba::rgb(0x3B, 0x82, 0xF6), 2.5, false);
-
-            let badge = format!("📜 {} × {} px", r.w.round() as i32, r.h.round() as i32);
-            let bw = 180.0;
-            let bh = 26.0;
-            let bx = r.x.clamp(8.0, (sw - bw - 8.0).max(8.0));
-            let by = if r.y >= bh + 10.0 { r.y - bh - 6.0 } else { r.y + 8.0 };
-            p.fill_rounded_rect(bx, by, bw, bh, 6.0, Rgba::argb(225, 22, 26, 34));
-            p.stroke_rounded_rect(bx, by, bw, bh, 6.0, Rgba::rgb(0x3B, 0x82, 0xF6), 1.0, false);
-            p.draw_text(
-                &badge,
-                bx + 10.0,
-                by,
-                bw - 20.0,
-                bh,
-                12.0,
-                FontWeight::SemiBold,
-                Rgba::rgb(240, 246, 255),
-                TextAlign::Left,
-                true,
-                false,
-            );
-        } else {
-            p.fill_rect(0.0, 0.0, sw, sh, dim);
-            let alpha = prompt_alpha(st.opened_at.elapsed().as_secs_f32());
-            if alpha > 0.0 {
-                let tip = tr(
-                    "拖动框选可滚动区域（尽量避开固定顶栏），松开开始自动滚屏 · 右键 / Esc 取消",
-                    "Drag scrollable area (avoid sticky headers), release to auto-scroll · Right-click / Esc cancel",
-                );
-                let fs = prompt_font_for_height(st.screen.height as i32);
-                let scale = fs / 12.0;
-                let tw = (if do_core::i18n::is_en() { 560.0 } else { 520.0 }) * scale;
-                let th = 36.0 * scale;
-                let tx = (sw - tw) * 0.5;
-                let ty = (sh - th) * 0.5;
-                let bg_a = (225.0 * alpha).round().clamp(0.0, 255.0) as u8;
-                let fg_a = (255.0 * alpha).round().clamp(0.0, 255.0) as u8;
-                p.fill_rounded_rect(tx, ty, tw, th, 8.0, Rgba::argb(bg_a, 20, 24, 32));
-                p.draw_text(
-                    tip,
-                    tx + 12.0,
-                    ty,
-                    tw - 24.0,
-                    th,
-                    fs,
-                    FontWeight::SemiBold,
-                    Rgba::argb(fg_a, 235, 242, 255),
-                    TextAlign::Center,
-                    true,
-                    false,
-                );
-            }
-        }
-        let _ = surf.end_draw();
-    }
-    st.surface = Some(surf);
-}
-
-struct ScrollHudState {
-    hwnd: HWND,
-    pal: Palette,
-    surface: Option<HwndSurface>,
-    dpi: f32,
-    hud_rect: RECT,
-    cap_x: i32,
-    cap_y: i32,
-    cap_w: u32,
-    cap_h: u32,
-    stitcher: ScrollStitcher,
-    scroll_delta: i32,
-    default_delta: i32,
-    unchanged_streak: u32,
-    no_overlap_streak: u32,
-    finish_btn: RectF,
-    cancel_btn: RectF,
-    hovered_btn: i32,
-    done: bool,
-    save_result: bool,
-}
-
-fn compute_scroll_hud_pos(
-    cap_x: i32,
-    cap_y: i32,
-    cap_w: i32,
-    cap_h: i32,
-    hud_w: i32,
-    hud_h: i32,
-) -> (i32, i32) {
-    let vb = screenshot::virtual_bounds();
-    let min_x = vb.x + 8;
-    let max_x = (vb.x + vb.width - hud_w - 8).max(min_x);
-    let min_y = vb.y + 8;
-    let max_y = (vb.y + vb.height - hud_h - 8).max(min_y);
-    let centered_x = (cap_x + (cap_w - hud_w) / 2).clamp(min_x, max_x);
-
-    let below_y = cap_y + cap_h + 10;
-    if below_y <= max_y {
-        return (centered_x, below_y);
-    }
-    let above_y = cap_y - hud_h - 10;
-    if above_y >= min_y {
-        return (centered_x, above_y);
-    }
-    let right_x = cap_x + cap_w + 10;
-    if right_x <= max_x {
-        return (right_x, (cap_y + (cap_h - hud_h) / 2).clamp(min_y, max_y));
-    }
-    let left_x = cap_x - hud_w - 10;
-    if left_x >= min_x {
-        return (left_x, (cap_y + (cap_h - hud_h) / 2).clamp(min_y, max_y));
-    }
-    ((vb.x + vb.width - hud_w - 14).max(min_x), min_y + 4)
-}
-
-fn send_wheel_scroll(delta: i32) {
-    unsafe {
-        let inp = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: 0,
-                    dy: 0,
-                    mouseData: delta as u32,
-                    dwFlags: MOUSEEVENTF_WHEEL,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        };
-        let _ = SendInput(&[inp], std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-fn cursor_inside_rect(rc: RECT) -> bool {
-    let mut pt = POINT::default();
-    if unsafe { GetCursorPos(&mut pt) }.is_err() {
-        return false;
-    }
-    pt.x >= rc.left && pt.x <= rc.right && pt.y >= rc.top && pt.y <= rc.bottom
-}
-
-/// Interactive Scrolling Long Screenshot flow:
-/// 1. Lets the user drag-select a scrollable region on screen.
-/// 2. Opens a compact Direct2D floating control HUD (matching `theme`) outside the capture box
-///    and automatically scrolls + captures + stitches vertical frames until reaching the bottom,
-///    clicking "Finish & Save", or hitting max height (`16384 px`).
-pub fn run_scroll_screenshot(cfg: &ScreenshotCfg, theme: &str) -> Option<std::path::PathBuf> {
-    let (cap_x, cap_y, cap_w, cap_h) = pick_scroll_region(cfg.include_cursor)?;
-    std::thread::sleep(std::time::Duration::from_millis(130));
-    let first_frame = screenshot::capture_region_bgra(cap_x, cap_y, cap_w, cap_h).ok()?;
-
-    let dpi = do_core::native::dpi_scale() as f32;
-    let hud_w = (460.0 * dpi).round() as i32;
-    let hud_h = (54.0 * dpi).round() as i32;
-    let (hx, hy) = compute_scroll_hud_pos(cap_x, cap_y, cap_w as i32, cap_h as i32, hud_w, hud_h);
-    let default_delta = if cap_h < 340 {
-        -120
-    } else if cap_h < 780 {
-        -240
-    } else {
-        -360
-    };
-
-    let pal = Palette::for_theme(theme);
-    let (stitched_bgra, total_h, should_save) = unsafe {
-        let hinst = GetModuleHandleW(None).unwrap_or_default();
-        let cls = to_wide("DesktopOrganizerScrollHudWnd");
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(scroll_hud_wnd_proc),
-            hInstance: hinst.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: PCWSTR(cls.as_ptr()),
-            ..Default::default()
-        };
-        let _ = RegisterClassW(&wc);
-
-        let finish_w = 118.0 * dpi;
-        let cancel_w = 72.0 * dpi;
-        let bh = 32.0 * dpi;
-        let by = (hud_h as f32 - bh) * 0.5;
-        let cancel_btn = RectF::new(hud_w as f32 - 12.0 * dpi - cancel_w, by, cancel_w, bh);
-        let finish_btn = RectF::new(cancel_btn.x - 8.0 * dpi - finish_w, by, finish_w, bh);
-
-        let mut st = Box::new(ScrollHudState {
-            hwnd: HWND::default(),
-            pal,
-            surface: None,
-            dpi,
-            hud_rect: RECT {
-                left: hx,
-                top: hy,
-                right: hx + hud_w,
-                bottom: hy + hud_h,
-            },
-            cap_x,
-            cap_y,
-            cap_w,
-            cap_h,
-            stitcher: ScrollStitcher::new(cap_w, cap_h, first_frame, SCROLL_MAX_HEIGHT),
-            scroll_delta: default_delta,
-            default_delta,
-            unchanged_streak: 0,
-            no_overlap_streak: 0,
-            finish_btn,
-            cancel_btn,
-            hovered_btn: 0,
-            done: false,
-            save_result: false,
-        });
-        let st_ptr = &mut *st as *mut ScrollHudState;
-
-        let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            PCWSTR(cls.as_ptr()),
-            PCWSTR(to_wide("滚动截屏控制栏").as_ptr()),
-            WS_POPUP,
-            hx,
-            hy,
-            hud_w,
-            hud_h,
-            HWND::default(),
-            HMENU::default(),
-            hinst,
-            None,
-        )
-        .ok()?;
-        st.hwnd = hwnd;
-        st.surface = HwndSurface::new_unscaled(hwnd, hud_w as u32, hud_h as u32).ok();
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
-
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = InvalidateRect(hwnd, None, false);
-
-        // Place cursor slightly right-of-center inside selected region so centered nested
-        // lists don't needlessly trap every wheel tick, then start first wheel scroll.
-        let cx = cap_x + ((cap_w as i32 * 3) / 5).max(1);
-        let cy = cap_y + (cap_h as i32) / 2;
-        let _ = SetCursorPos(cx, cy);
-        send_wheel_scroll(st.scroll_delta);
-
-        let _ = SetTimer(hwnd, TIMER_SCROLL_STEP, 440, None);
-        let _ = SetTimer(hwnd, TIMER_SCROLL_KEYS, 50, None);
-
-        let mut msg = MSG::default();
-        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        let _ = KillTimer(hwnd, TIMER_SCROLL_STEP);
-        let _ = KillTimer(hwnd, TIMER_SCROLL_KEYS);
-        let _ = DestroyWindow(hwnd);
-        (
-            std::mem::take(&mut st.stitcher.stitched),
-            st.stitcher.total_height,
-            st.save_result,
-        )
-    };
-
-    if !should_save || stitched_bgra.is_empty() || total_h == 0 {
-        return None;
-    }
-
-    let in_fullscreen = do_core::native::is_foreground_fullscreen();
-    let copied = if cfg.copy_to_clipboard {
-        screenshot::copy_bgra_to_clipboard(cap_w, total_h, &stitched_bgra).is_ok()
-    } else {
-        false
-    };
-    let saved = if cfg.auto_save || !cfg.copy_to_clipboard {
-        screenshot::save_to_disk(cap_w, total_h, &stitched_bgra, cfg).ok()
-    } else {
-        None
-    };
-
-    if in_fullscreen {
-        play_shutter_sound();
-    } else {
-        let subtitle = match (&saved, copied) {
-            (Some(p), true) => {
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or(tr("已保存", "Saved"));
-                format!("{} {} ({}×{})", tr("已保存并复制：", "Saved & copied: "), name, cap_w, total_h)
-            }
-            (Some(p), false) => {
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or(tr("已保存", "Saved"));
-                format!("{}{} ({}×{})", tr("已保存：", "Saved: "), name, cap_w, total_h)
-            }
-            (None, true) => format!("{} ({}×{})", tr("已复制到剪贴板，可直接 Ctrl+V 粘贴", "Copied to clipboard (Ctrl+V)"), cap_w, total_h),
-            (None, false) => format!("{} ({}×{})", tr("滚动长截屏已捕获", "Scrolling screenshot captured"), cap_w, total_h),
-        };
-        show_screenshot_toast_async(
-            tr("✓ 滚动长截屏已完成", "✓ Scrolling Screenshot Saved").to_string(),
-            subtitle,
-            5000,
-        );
-    }
-    saved
-}
-
-unsafe extern "system" fn scroll_hud_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ScrollHudState;
-    if ptr.is_null() {
-        return DefWindowProcW(hwnd, msg, wparam, lparam);
-    }
-    let st = &mut *ptr;
-    match msg {
-        WM_ERASEBKGND => return LRESULT(1),
         WM_TIMER => {
-            if wparam.0 == TIMER_SCROLL_KEYS {
-                // Esc cancels, Enter/Space saves & finishes without needing HUD focus
+            if wparam.0 == TIMER_SCROLL_DRAG && !st.done {
                 if GetAsyncKeyState(0x1B) < 0 {
-                    st.save_result = false;
+                    st.cancelled = true;
                     st.done = true;
-                } else if GetAsyncKeyState(0x0D) < 0 {
-                    st.save_result = true;
-                    st.done = true;
-                }
-                return LRESULT(0);
-            }
-            if wparam.0 == TIMER_SCROLL_STEP && !st.done {
-                // Pause auto-scroll while cursor hovers the HUD so user can click buttons easily
-                if cursor_inside_rect(st.hud_rect) {
                     return LRESULT(0);
                 }
-                if let Ok(curr) = screenshot::capture_region_bgra(st.cap_x, st.cap_y, st.cap_w, st.cap_h) {
-                    match st.stitcher.push_frame(curr) {
-                        ScrollStepOutcome::Appended { .. } => {
-                            st.unchanged_streak = 0;
-                            st.no_overlap_streak = 0;
-                            st.scroll_delta = st.default_delta;
-                            let _ = InvalidateRect(hwnd, None, false);
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+
+                if !st.dragging {
+                    let hx = (pt.x - st.bg_screen.bounds.x) as f32;
+                    let hy = (pt.y - st.bg_screen.bounds.y) as f32;
+                    let hov = hit_window_candidate(&st.windows, hx, hy);
+                    // Fade prompt overlay smoothly for 5s before LMB down and track hover window
+                    if hov != st.hovered_win || st.opened_at.elapsed().as_secs_f32() <= 5.2 {
+                        st.hovered_win = hov;
+                        paint_scroll_drag_overlay(st);
+                    }
+                    return LRESULT(0);
+                }
+
+                // Did the user release Left Mouse Button? Transition cleanly to standard editor!
+                if GetAsyncKeyState(0x01) >= 0 {
+                    if let Some(ref mut stitcher) = st.stitcher {
+                        // Grab one final settled frame if needed
+                        if let Ok(final_f) =
+                            screenshot::capture_region_bgra(st.abs_x, st.abs_y, stitcher.width, stitcher.frame_height)
+                        {
+                            let _ = stitcher.push_frame(final_f);
                         }
-                        ScrollStepOutcome::Identical => {
-                            st.unchanged_streak += 1;
-                            // Wait 3 consecutive identical captures before concluding true bottom
-                            // (allows smooth-scroll animation or nested list handoff to complete).
-                            if st.unchanged_streak >= 3 {
-                                st.save_result = true;
-                                st.done = true;
-                                return LRESULT(0);
+                    }
+                    st.done = true;
+                    return LRESULT(0);
+                }
+
+                st.cur_x = (pt.x - st.bg_screen.bounds.x) as f32;
+                st.cur_y = (pt.y - st.bg_screen.bounds.y) as f32;
+                let prev_abs_x = st.abs_x;
+                let prev_w = st.cap_w;
+                update_scroll_drag_rect(st);
+
+                // Re-anchor horizontal width if user widened/narrowed selection while scrolling
+                if let Some(ref mut stitcher) = st.stitcher {
+                    let dx = (st.abs_x - prev_abs_x).abs();
+                    let dw = (st.cap_w as i32 - stitcher.width as i32).abs();
+                    if (dx >= 6 || dw >= 6) && st.cap_w >= 24 {
+                        if let Ok(fresh) =
+                            screenshot::capture_region_bgra(st.abs_x, st.abs_y, st.cap_w, stitcher.frame_height)
+                        {
+                            let mut cur_x = prev_abs_x;
+                            stitcher.sync_horizontal_bounds(&mut cur_x, st.abs_x, st.cap_w, &fresh);
+                        }
+                    } else {
+                        st.abs_x = prev_abs_x;
+                        st.cap_w = prev_w;
+                    }
+                }
+
+                let dir = determine_scroll_intent(st);
+                let now = std::time::Instant::now();
+                let target_hwnd = st
+                    .target_win
+                    .as_ref()
+                    .map(|w| w.hwnd)
+                    .unwrap_or(HWND::default());
+                let box_cx = st.abs_x + (st.cap_w as i32) / 2;
+                let box_cy = st.abs_y + (st.cap_h as i32) / 2;
+
+                if dir == ScrollDir::None {
+                    st.settle_phase = SettlePhase::Idle;
+                    st.first_probe = None;
+                    st.cant_scroll = false;
+                    st.last_dir = ScrollDir::None;
+                } else {
+                    if dir != st.last_dir {
+                        st.cant_scroll = false;
+                        st.use_sendinput_fallback = false;
+                        st.settle_phase = SettlePhase::Idle;
+                        st.first_probe = None;
+                        st.last_dir = dir;
+                    }
+                    match st.settle_phase {
+                        SettlePhase::Idle => {
+                            if now >= st.next_tick {
+                                if st.stitcher.is_none() && st.cap_w >= 48 && st.cap_h >= 48 {
+                                    if let Ok(first) = screenshot::capture_region_bgra(
+                                        st.abs_x,
+                                        st.abs_y,
+                                        st.cap_w,
+                                        st.cap_h,
+                                    ) {
+                                        st.stitcher = Some(ScrollStitcher::new(
+                                            st.cap_w,
+                                            st.cap_h,
+                                            first,
+                                            SCROLL_MAX_HEIGHT,
+                                        ));
+                                    }
+                                }
+                                let wheel_step = match dir {
+                                    ScrollDir::Down => st.scroll_delta.min(-120),
+                                    ScrollDir::Up => st.scroll_delta.abs().max(120),
+                                    ScrollDir::None => 0,
+                                };
+                                dispatch_scroll_to_window(
+                                    target_hwnd,
+                                    box_cx,
+                                    box_cy,
+                                    pt,
+                                    wheel_step,
+                                    st.use_sendinput_fallback,
+                                );
+                                st.settle_phase = SettlePhase::WaitFirstProbe;
+                                st.next_tick = now + std::time::Duration::from_millis(165);
                             }
                         }
-                        ScrollStepOutcome::NoOverlap => {
-                            st.no_overlap_streak += 1;
-                            st.scroll_delta = if st.cap_h < 400 { -120 } else { -240 };
-                            // Do NOT abort quickly on sticky headers / nested scroll boxes; give up
-                            // only after ~7s (16 ticks) with no stitchable overlap.
-                            if st.no_overlap_streak >= 16 {
-                                st.save_result = true;
-                                st.done = true;
-                                return LRESULT(0);
+                        SettlePhase::WaitFirstProbe => {
+                            if now >= st.next_tick {
+                                st.first_probe = screenshot::capture_region_bgra(
+                                    st.abs_x,
+                                    st.abs_y,
+                                    st.cap_w,
+                                    st.cap_h,
+                                )
+                                .ok();
+                                st.settle_retries = 0;
+                                st.settle_phase = SettlePhase::WaitStableProbe;
+                                st.next_tick = now + std::time::Duration::from_millis(80);
                             }
                         }
-                        ScrollStepOutcome::MaxHeightReached => {
-                            st.save_result = true;
-                            st.done = true;
-                            return LRESULT(0);
+                        SettlePhase::WaitStableProbe => {
+                            if now >= st.next_tick {
+                                let fh = st
+                                    .stitcher
+                                    .as_ref()
+                                    .map(|s| s.frame_height)
+                                    .unwrap_or(st.cap_h);
+                                if let Ok(curr) = screenshot::capture_region_bgra(
+                                    st.abs_x,
+                                    st.abs_y,
+                                    st.cap_w,
+                                    fh,
+                                ) {
+                                    let settled = match st.first_probe.as_ref() {
+                                        Some(p1) => {
+                                            screenshot::frames_almost_equal(p1, &curr, st.cap_w, fh)
+                                        }
+                                        None => true,
+                                    };
+                                    if !settled && st.settle_retries < 4 {
+                                        st.first_probe = Some(curr);
+                                        st.settle_retries += 1;
+                                        st.next_tick = now + std::time::Duration::from_millis(80);
+                                    } else {
+                                        st.first_probe = None;
+                                        st.settle_retries = 0;
+                                        if let Some(ref mut stitcher) = st.stitcher {
+                                            let outcome = match dir {
+                                                ScrollDir::Down => stitcher.push_frame(curr),
+                                                ScrollDir::Up => stitcher.push_frame_up(curr),
+                                                ScrollDir::None => ScrollStepOutcome::Identical,
+                                            };
+                                            match outcome {
+                                                ScrollStepOutcome::Appended { delta_y, .. } => {
+                                                    st.cant_scroll = false;
+                                                    if delta_y > 0 && delta_y * 100 < fh * 16 && fh >= 620 {
+                                                        st.scroll_delta = -240;
+                                                    } else if delta_y * 100 > fh * 44 {
+                                                        st.scroll_delta = -120;
+                                                    }
+                                                }
+                                                ScrollStepOutcome::Identical => {
+                                                    if !st.use_sendinput_fallback {
+                                                        // Retry once using native SendInput/WM_VSCROLL path before
+                                                        // concluding window cannot scroll in this direction.
+                                                        st.use_sendinput_fallback = true;
+                                                    } else {
+                                                        st.cant_scroll = true;
+                                                    }
+                                                }
+                                                ScrollStepOutcome::NoOverlap => {
+                                                    st.scroll_delta = -120;
+                                                }
+                                                ScrollStepOutcome::MaxHeightReached => {
+                                                    st.cant_scroll = true;
+                                                }
+                                            }
+                                        }
+                                        st.settle_phase = SettlePhase::Idle;
+                                        st.next_tick = now + std::time::Duration::from_millis(35);
+                                    }
+                                } else {
+                                    st.settle_phase = SettlePhase::Idle;
+                                }
+                            }
                         }
                     }
                 }
-                send_wheel_scroll(st.scroll_delta);
+
+                // Repaint layered overlay when rect or stitch progress changed
+                let (fc, th) = st
+                    .stitcher
+                    .as_ref()
+                    .map(|s| (s.frame_count, s.total_height))
+                    .unwrap_or((1, st.cap_h));
+                let cur_state_sig = (
+                    st.abs_x,
+                    st.abs_y,
+                    st.cap_w as i32,
+                    st.cap_h as i32,
+                    fc,
+                    th,
+                    st.cant_scroll,
+                );
+                if st.last_paint_rect != Some(cur_state_sig) {
+                    st.last_paint_rect = Some(cur_state_sig);
+                    paint_scroll_drag_overlay(st);
+                }
                 return LRESULT(0);
             }
-        }
-        WM_MOUSEMOVE => {
-            let mx = (lparam.0 & 0xFFFF) as i16 as f32;
-            let my = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            let hov = if st.finish_btn.contains(mx, my) {
-                1
-            } else if st.cancel_btn.contains(mx, my) {
-                2
-            } else {
-                0
-            };
-            if hov != st.hovered_btn {
-                st.hovered_btn = hov;
-                let _ = InvalidateRect(hwnd, None, false);
-            }
-            return LRESULT(0);
-        }
-        WM_LBUTTONUP => {
-            let mx = (lparam.0 & 0xFFFF) as i16 as f32;
-            let my = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            if st.finish_btn.contains(mx, my) {
-                st.save_result = true;
-                st.done = true;
-            } else if st.cancel_btn.contains(mx, my) {
-                st.save_result = false;
-                st.done = true;
-            }
-            return LRESULT(0);
-        }
-        WM_RBUTTONUP => {
-            st.save_result = false;
-            st.done = true;
-            return LRESULT(0);
-        }
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(hwnd, &mut ps);
-            paint_scroll_hud(st);
-            let _ = EndPaint(hwnd, &mut ps);
-            return LRESULT(0);
         }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-fn paint_scroll_hud(st: &mut ScrollHudState) {
-    let Some(surf) = st.surface.take() else { return };
-    let pal = st.pal;
-    let sc = st.dpi;
-    let w = (st.hud_rect.right - st.hud_rect.left) as f32;
-    let h = (st.hud_rect.bottom - st.hud_rect.top) as f32;
-    if let Ok(rt) = surf.begin_draw(pal.panel_bg) {
-        let p = Painter::new(&rt);
-        p.stroke_rounded_rect(1.0, 1.0, w - 2.0, h - 2.0, 10.0 * sc, pal.panel_border, 1.2, false);
-        p.fill_ellipse(20.0 * sc, h * 0.5, 5.0 * sc, 5.0 * sc, pal.accent);
-
-        let info_w = (st.finish_btn.x - 36.0 * sc).max(80.0);
-        let title = tr("滚动长截屏中…", "Scrolling Capture…");
-        let detail = format!(
-            "{} {} · {}×{} px",
-            tr("已拼接屏数", "Frames"),
-            st.stitcher.frame_count,
-            st.cap_w,
-            st.stitcher.total_height
-        );
-        p.draw_text(
-            title,
-            32.0 * sc,
-            8.0 * sc,
-            info_w,
-            18.0 * sc,
-            12.5 * sc,
-            FontWeight::SemiBold,
-            pal.text,
-            TextAlign::Left,
-            true,
-            false,
-        );
-        p.draw_text(
-            &detail,
-            32.0 * sc,
-            27.0 * sc,
-            info_w,
-            18.0 * sc,
-            11.0 * sc,
-            FontWeight::Normal,
-            pal.text_sub,
-            TextAlign::Left,
-            true,
-            false,
-        );
-
-        let fb = st.finish_btn;
-        let f_bg = if st.hovered_btn == 1 {
-            do_core::palette::mix(pal.accent, Rgba::rgb(255, 255, 255), 0.16)
-        } else {
-            pal.accent
-        };
-        p.fill_rounded_rect(fb.x, fb.y, fb.w, fb.h, 6.0 * sc, f_bg);
-        p.draw_text(
-            tr("完成保存 (Enter)", "Finish (Enter)"),
-            fb.x,
-            fb.y,
-            fb.w,
-            fb.h,
-            11.5 * sc,
-            FontWeight::SemiBold,
-            Rgba::rgb(255, 255, 255),
-            TextAlign::Center,
-            true,
-            false,
-        );
-
-        let cb = st.cancel_btn;
-        let c_bg = if st.hovered_btn == 2 { pal.row_hover } else { pal.panel_sub };
-        p.fill_rounded_rect(cb.x, cb.y, cb.w, cb.h, 6.0 * sc, c_bg);
-        p.stroke_rounded_rect(cb.x, cb.y, cb.w, cb.h, 6.0 * sc, pal.panel_border, 1.0, false);
-        p.draw_text(
-            tr("取消 (Esc)", "Cancel"),
-            cb.x,
-            cb.y,
-            cb.w,
-            cb.h,
-            11.5 * sc,
-            FontWeight::Normal,
-            pal.text,
-            TextAlign::Center,
-            true,
-            false,
-        );
-        let _ = surf.end_draw();
-    }
-    st.surface = Some(surf);
 }
 
 unsafe extern "system" fn win_shot_wnd_proc(
@@ -1691,25 +1804,32 @@ unsafe extern "system" fn shot_wnd_proc(
                 }
             }
 
-            // Check 8 resize handles
+            // Check 8 resize handles (disabled in scrolled LongDoc preview so view_rect stays intact)
             if let Some(sel) = st.sel {
-                for (hi, hrc) in selection_handles(sel).iter().enumerate() {
-                    if hrc.contains(x, y) {
-                        st.drag = DragMode::ResizeHandle(hi);
-                        SetCapture(hwnd);
-                        return LRESULT(0);
+                if st.long_doc.is_none() {
+                    for (hi, hrc) in selection_handles(sel).iter().enumerate() {
+                        if hrc.contains(x, y) {
+                            st.drag = DragMode::ResizeHandle(hi);
+                            SetCapture(hwnd);
+                            return LRESULT(0);
+                        }
                     }
                 }
+                let doc_y = if let Some(ref doc) = st.long_doc {
+                    y + doc.scroll_y
+                } else {
+                    y
+                };
                 // Inside selection with an annotation tool active
                 if sel.contains(x, y) && st.tool != ToolKind::None {
                     if st.tool == ToolKind::Text {
                         spawn_text_edit(st, x, y);
                         return LRESULT(0);
                     }
-                    st.drag = DragMode::Drawing { sx: x, sy: y };
+                    st.drag = DragMode::Drawing { sx: x, sy: doc_y };
                     if matches!(st.tool, ToolKind::Brush | ToolKind::Highlighter) {
                         st.draft = Some(Annotation::Stroke {
-                            pts: vec![(x, y)],
+                            pts: vec![(x, doc_y)],
                             color: st.color,
                             width: if st.tool == ToolKind::Highlighter {
                                 (st.stroke_w as f32) * 3.2
@@ -1722,7 +1842,7 @@ unsafe extern "system" fn shot_wnd_proc(
                     SetCapture(hwnd);
                     return LRESULT(0);
                 }
-                if sel.contains(x, y) && st.tool == ToolKind::None {
+                if sel.contains(x, y) && st.tool == ToolKind::None && st.long_doc.is_none() {
                     st.drag = DragMode::MovingSel {
                         sx: x,
                         sy: y,
@@ -1734,6 +1854,10 @@ unsafe extern "system" fn shot_wnd_proc(
                 }
             }
 
+            if st.long_doc.is_some() {
+                return LRESULT(0);
+            }
+
             // Start new selection (clears annotations)
             st.annotations.clear();
             st.draft = None;
@@ -1743,6 +1867,17 @@ unsafe extern "system" fn shot_wnd_proc(
             SetCapture(hwnd);
             let _ = InvalidateRect(hwnd, None, false);
             return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            if let Some(ref mut doc) = st.long_doc {
+                let delta = ((wparam.0 >> 16) as u16) as i16 as f32;
+                let max_scroll = (doc.height as f32 - doc.view_rect.h).max(0.0);
+                if max_scroll > 0.0 {
+                    doc.scroll_y = (doc.scroll_y - (delta / 120.0) * 140.0).clamp(0.0, max_scroll);
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
         }
         WM_MOUSEMOVE => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
@@ -1794,13 +1929,18 @@ unsafe extern "system" fn shot_wnd_proc(
                     }
                 }
                 DragMode::Drawing { sx, sy } => {
+                    let dy_pt = if let Some(ref doc) = st.long_doc {
+                        y + doc.scroll_y
+                    } else {
+                        y
+                    };
                     match st.tool {
                         ToolKind::Rect => {
                             st.draft = Some(Annotation::Rect {
                                 x0: sx,
                                 y0: sy,
                                 x1: x,
-                                y1: y,
+                                y1: dy_pt,
                                 color: st.color,
                                 width: st.stroke_w as f32,
                             });
@@ -1810,7 +1950,7 @@ unsafe extern "system" fn shot_wnd_proc(
                                 x0: sx,
                                 y0: sy,
                                 x1: x,
-                                y1: y,
+                                y1: dy_pt,
                                 color: st.color,
                                 width: st.stroke_w as f32,
                             });
@@ -1820,7 +1960,7 @@ unsafe extern "system" fn shot_wnd_proc(
                                 x0: sx,
                                 y0: sy,
                                 x1: x,
-                                y1: y,
+                                y1: dy_pt,
                                 color: st.color,
                                 width: st.stroke_w as f32,
                             });
@@ -1830,13 +1970,13 @@ unsafe extern "system" fn shot_wnd_proc(
                                 x0: sx,
                                 y0: sy,
                                 x1: x,
-                                y1: y,
+                                y1: dy_pt,
                                 block: st.cfg.mosaic_block.clamp(4, 40),
                             });
                         }
                         ToolKind::Brush | ToolKind::Highlighter => {
                             if let Some(Annotation::Stroke { ref mut pts, .. }) = st.draft {
-                                pts.push((x, y));
+                                pts.push((x, dy_pt));
                             }
                         }
                         _ => {}
@@ -1927,9 +2067,14 @@ fn commit_text_edit(st: &mut ShotState) {
             let _ = DestroyWindow(he);
         }
         if !text.is_empty() {
+            let doc_y = if let Some(ref doc) = st.long_doc {
+                y + doc.scroll_y
+            } else {
+                y
+            };
             st.annotations.push(Annotation::Text {
                 x,
-                y,
+                y: doc_y,
                 text,
                 color: st.color,
                 size: (14.0 + st.stroke_w as f32 * 1.4).clamp(14.0, 32.0),
@@ -1947,16 +2092,28 @@ fn cancel_text_edit(st: &mut ShotState) {
 }
 
 fn render_export_bgra(st: &ShotState) -> Option<(u32, u32, Vec<u8>)> {
-    let sel = st.sel?;
-    let x0 = sel.x.round().max(0.0) as u32;
-    let y0 = sel.y.round().max(0.0) as u32;
-    let w = (sel.w.round() as u32).min(st.screen.width.saturating_sub(x0));
-    let h = (sel.h.round() as u32).min(st.screen.height.saturating_sub(y0));
-    if w < 2 || h < 2 {
-        return None;
-    }
-
-    let mut bgra = st.screen.crop_bgra(x0, y0, w, h);
+    let (x0, y0, w, h, mut bgra) = if let Some(ref doc) = st.long_doc {
+        if doc.width < 2 || doc.height < 2 {
+            return None;
+        }
+        (
+            doc.view_rect.x.round().max(0.0) as u32,
+            doc.view_rect.y.round().max(0.0) as u32,
+            doc.width,
+            doc.height,
+            doc.bgra.clone(),
+        )
+    } else {
+        let sel = st.sel?;
+        let x0 = sel.x.round().max(0.0) as u32;
+        let y0 = sel.y.round().max(0.0) as u32;
+        let w = (sel.w.round() as u32).min(st.screen.width.saturating_sub(x0));
+        let h = (sel.h.round() as u32).min(st.screen.height.saturating_sub(y0));
+        if w < 2 || h < 2 {
+            return None;
+        }
+        (x0, y0, w, h, st.screen.crop_bgra(x0, y0, w, h))
+    };
 
     // Apply pixel-level mosaic annotations directly onto BGRA buffer
     for ann in &st.annotations {
@@ -2001,29 +2158,54 @@ fn render_export_bgra(st: &ShotState) -> Option<(u32, u32, Vec<u8>)> {
     }
 
     // Composite all vector + DirectWrite text annotations via offscreen LayeredSurface (Direct2D)
-    // for 100% WYSIWYG export parity (including crisp text, filled arrows, anti-aliased ellipses, highlighter).
+    // in strips <= 8192 px tall so even ultra-tall long screenshots never hit GPU texture limits.
     if st.annotations.iter().any(|a| !matches!(a, Annotation::Mosaic { .. })) {
-        let mut composited = false;
-        if let Ok(surf) = crate::d2d::LayeredSurface::new(w as i32, h as i32) {
-            if let Ok(rt) = surf.begin_draw() {
-                let p = Painter::new(&rt);
-                p.draw_bgra_bitmap(0.0, 0.0, w as f32, h as f32, w, h, &bgra, 1.0);
-                for ann in &st.annotations {
-                    if !matches!(ann, Annotation::Mosaic { .. }) {
-                        draw_annotation(&p, ann, -(x0 as f32), -(y0 as f32));
+        let strip_max = 8192u32;
+        let stride = (w as usize) * 4;
+        let mut y_start = 0u32;
+        while y_start < h {
+            let strip_h = (h - y_start).min(strip_max);
+            let s_off = (y_start as usize) * stride;
+            let s_len = (strip_h as usize) * stride;
+            let mut composited = false;
+            if let Ok(surf) = crate::d2d::LayeredSurface::new(w as i32, strip_h as i32) {
+                if let Ok(rt) = surf.begin_draw() {
+                    let p = Painter::new(&rt);
+                    p.draw_bgra_bitmap(
+                        0.0,
+                        0.0,
+                        w as f32,
+                        strip_h as f32,
+                        w,
+                        strip_h,
+                        &bgra[s_off..s_off + s_len],
+                        1.0,
+                    );
+                    for ann in &st.annotations {
+                        if !matches!(ann, Annotation::Mosaic { .. }) {
+                            draw_annotation(&p, ann, -(x0 as f32), -((y0 + y_start) as f32));
+                        }
                     }
-                }
-                if let Ok(mut out_px) = surf.end_and_copy_bgra() {
-                    for chunk in out_px.chunks_exact_mut(4) {
-                        chunk[3] = 255;
+                    if let Ok(mut out_px) = surf.end_and_copy_bgra() {
+                        for chunk in out_px.chunks_exact_mut(4) {
+                            chunk[3] = 255;
+                        }
+                        bgra[s_off..s_off + s_len].copy_from_slice(&out_px);
+                        composited = true;
                     }
-                    bgra = out_px;
-                    composited = true;
                 }
             }
-        }
-        if !composited {
-            rasterize_annotations_into_bgra(&st.annotations, x0 as f32, y0 as f32, w, h, &mut bgra);
+            if !composited {
+                rasterize_annotations_into_bgra(
+                    &st.annotations,
+                    x0 as f32,
+                    (y0 + y_start) as f32,
+                    w,
+                    strip_h,
+                    &mut bgra[s_off..s_off + s_len],
+                );
+            }
+            y_start += strip_h;
         }
     }
 
@@ -2253,84 +2435,157 @@ fn paint_shot(st: &mut ShotState) {
         // 1. Frozen screenshot background
         p.draw_bgra_bitmap(0.0, 0.0, sw, sh, st.screen.width, st.screen.height, &st.screen.bgra, 1.0);
 
-        // 2. Annotations
-        for ann in &st.annotations {
-            draw_annotation_live(&p, &st.screen, ann, 0.0, 0.0);
-        }
-        if let Some(ref draft) = st.draft {
-            draw_annotation_live(&p, &st.screen, draft, 0.0, 0.0);
-        }
-
-        // 3. Dim overlay outside selection
         let dim = Rgba::argb(112, 0, 0, 0);
         st.toolbar_btns.clear();
         st.color_btns.clear();
         st.width_btns.clear();
 
-        if let Some(sel) = st.sel {
-            if sel.w > 1.0 && sel.h > 1.0 {
-                p.fill_rect(0.0, 0.0, sw, sel.y, dim);
-                p.fill_rect(0.0, sel.y + sel.h, sw, (sh - sel.y - sel.h).max(0.0), dim);
-                p.fill_rect(0.0, sel.y, sel.x, sel.h, dim);
-                p.fill_rect(sel.x + sel.w, sel.y, (sw - sel.x - sel.w).max(0.0), sel.h, dim);
+        if let Some(ref doc) = st.long_doc {
+            let vr = doc.view_rect;
+            p.fill_rect(0.0, 0.0, sw, sh, Rgba::argb(150, 0, 0, 0));
 
-                // Blue 1.5px border + 8 handles
-                let blue = Rgba::rgb(0x2F, 0x80, 0xED);
-                p.stroke_rounded_rect(sel.x, sel.y, sel.w, sel.h, 0.0, blue, 1.5, false);
-                for hrc in selection_handles(sel) {
-                    p.fill_rect(hrc.x, hrc.y, hrc.w, hrc.h, Rgba::rgb(255, 255, 255));
-                    p.stroke_rounded_rect(hrc.x, hrc.y, hrc.w, hrc.h, 0.0, blue, 1.0, false);
-                }
-
-                // Size badge
-                let badge = format!(
-                    "{:.0} × {:.0} ({:.0}, {:.0})",
-                    sel.w,
-                    sel.h,
-                    sel.x + st.screen.bounds.x as f32,
-                    sel.y + st.screen.bounds.y as f32
+            let src_y = (doc.scroll_y.round().max(0.0) as u32).min(doc.height.saturating_sub(1));
+            let vis_h = (vr.h.round().max(1.0) as u32).min(doc.height.saturating_sub(src_y)).max(1);
+            let stride = (doc.width as usize) * 4;
+            let s_off = (src_y as usize) * stride;
+            let s_len = (vis_h as usize) * stride;
+            p.push_clip(vr.x, vr.y, vr.w, vr.h);
+            p.draw_bgra_bitmap(
+                vr.x,
+                vr.y,
+                vr.w,
+                vis_h as f32,
+                doc.width,
+                vis_h,
+                &doc.bgra[s_off..s_off + s_len],
+                1.0,
+            );
+            for ann in &st.annotations {
+                draw_annotation_live_buf(
+                    &p,
+                    doc.width,
+                    doc.height,
+                    &doc.bgra,
+                    vr.x,
+                    vr.y,
+                    ann,
+                    0.0,
+                    -doc.scroll_y,
                 );
-                let by = if sel.y >= 28.0 { sel.y - 26.0 } else { sel.y + 4.0 };
-                p.fill_rounded_rect(sel.x, by, 180.0, 22.0, 4.0, Rgba::argb(200, 18, 22, 30));
-                p.draw_text(&badge, sel.x + 6.0, by, 168.0, 22.0, 11.0, FontWeight::Normal, Rgba::rgb(240, 244, 250), TextAlign::Left, true, false);
+            }
+            if let Some(ref draft) = st.draft {
+                draw_annotation_live_buf(
+                    &p,
+                    doc.width,
+                    doc.height,
+                    &doc.bgra,
+                    vr.x,
+                    vr.y,
+                    draft,
+                    0.0,
+                    -doc.scroll_y,
+                );
+            }
+            if doc.height as f32 > vr.h {
+                let ratio = (vr.h / doc.height as f32).clamp(0.05, 1.0);
+                let thumb_h = (vr.h * ratio).max(28.0);
+                let max_scroll = (doc.height as f32 - vr.h).max(1.0);
+                let thumb_y = vr.y + (doc.scroll_y / max_scroll) * (vr.h - thumb_h);
+                p.fill_rounded_rect(vr.x + vr.w - 8.0, thumb_y, 5.0, thumb_h, 2.5, Rgba::argb(180, 59, 130, 246));
+            }
+            p.pop_clip();
 
-                // Floating dark toolbar (flips above if near bottom)
-                if !matches!(st.drag, DragMode::Selecting { .. }) {
-                    draw_toolbar(&p, st, sel, sw, sh);
+            p.stroke_rounded_rect(vr.x, vr.y, vr.w, vr.h, 0.0, Rgba::rgb(0x2F, 0x80, 0xED), 1.8, false);
+            let badge = if doc.height as f32 > vr.h {
+                format!(
+                    "📜 {} × {} px · {}",
+                    doc.width,
+                    doc.height,
+                    tr("滚轮可上下预览", "Scroll wheel to preview")
+                )
+            } else {
+                format!("📜 {} × {} px", doc.width, doc.height)
+            };
+            let by = if vr.y >= 28.0 { vr.y - 26.0 } else { vr.y + 4.0 };
+            let bw = ((badge.chars().count() as f32) * 8.0 + 20.0).clamp(160.0, 320.0);
+            p.fill_rounded_rect(vr.x, by, bw, 22.0, 4.0, Rgba::argb(215, 18, 22, 30));
+            p.draw_text(&badge, vr.x + 8.0, by, bw - 16.0, 22.0, 11.0, FontWeight::SemiBold, Rgba::rgb(240, 244, 250), TextAlign::Left, true, false);
+            draw_toolbar(&p, st, vr, sw, sh);
+        } else {
+            // 2. Annotations (standard region mode)
+            for ann in &st.annotations {
+                draw_annotation_live(&p, &st.screen, ann, 0.0, 0.0);
+            }
+            if let Some(ref draft) = st.draft {
+                draw_annotation_live(&p, &st.screen, draft, 0.0, 0.0);
+            }
+
+            // 3. Dim overlay outside selection
+            if let Some(sel) = st.sel {
+                if sel.w > 1.0 && sel.h > 1.0 {
+                    p.fill_rect(0.0, 0.0, sw, sel.y, dim);
+                    p.fill_rect(0.0, sel.y + sel.h, sw, (sh - sel.y - sel.h).max(0.0), dim);
+                    p.fill_rect(0.0, sel.y, sel.x, sel.h, dim);
+                    p.fill_rect(sel.x + sel.w, sel.y, (sw - sel.x - sel.w).max(0.0), sel.h, dim);
+
+                    // Blue 1.5px border + 8 handles
+                    let blue = Rgba::rgb(0x2F, 0x80, 0xED);
+                    p.stroke_rounded_rect(sel.x, sel.y, sel.w, sel.h, 0.0, blue, 1.5, false);
+                    for hrc in selection_handles(sel) {
+                        p.fill_rect(hrc.x, hrc.y, hrc.w, hrc.h, Rgba::rgb(255, 255, 255));
+                        p.stroke_rounded_rect(hrc.x, hrc.y, hrc.w, hrc.h, 0.0, blue, 1.0, false);
+                    }
+
+                    // Size badge
+                    let badge = format!(
+                        "{:.0} × {:.0} ({:.0}, {:.0})",
+                        sel.w,
+                        sel.h,
+                        sel.x + st.screen.bounds.x as f32,
+                        sel.y + st.screen.bounds.y as f32
+                    );
+                    let by = if sel.y >= 28.0 { sel.y - 26.0 } else { sel.y + 4.0 };
+                    p.fill_rounded_rect(sel.x, by, 180.0, 22.0, 4.0, Rgba::argb(200, 18, 22, 30));
+                    p.draw_text(&badge, sel.x + 6.0, by, 168.0, 22.0, 11.0, FontWeight::Normal, Rgba::rgb(240, 244, 250), TextAlign::Left, true, false);
+
+                    // Floating dark toolbar (flips above if near bottom)
+                    if !matches!(st.drag, DragMode::Selecting { .. }) {
+                        draw_toolbar(&p, st, sel, sw, sh);
+                    }
+                } else {
+                    p.fill_rect(0.0, 0.0, sw, sh, dim);
                 }
             } else {
                 p.fill_rect(0.0, 0.0, sw, sh, dim);
-            }
-        } else {
-            p.fill_rect(0.0, 0.0, sw, sh, dim);
-            let alpha = prompt_alpha(st.opened_at.elapsed().as_secs_f32());
-            if alpha > 0.0 {
-                let tip = tr(
-                    "左键拖动框选截图区域 · 右键/Esc 退出",
-                    "Drag to select area · Right-click / Esc to cancel",
-                );
-                let fs = prompt_font_for_height(st.screen.height as i32);
-                let scale = fs / 12.0;
-                let tw = (if do_core::i18n::is_en() { 360.0 } else { 290.0 }) * scale;
-                let th = 34.0 * scale;
-                let tx = (sw - tw) * 0.5;
-                let ty = (sh - th) * 0.5;
-                let bg_a = (210.0 * alpha).round().clamp(0.0, 255.0) as u8;
-                let fg_a = (255.0 * alpha).round().clamp(0.0, 255.0) as u8;
-                p.fill_rounded_rect(tx, ty, tw, th, 8.0, Rgba::argb(bg_a, 18, 22, 30));
-                p.draw_text(
-                    tip,
-                    tx + 12.0,
-                    ty,
-                    tw - 24.0,
-                    th,
-                    fs,
-                    FontWeight::Normal,
-                    Rgba::argb(fg_a, 240, 244, 250),
-                    TextAlign::Center,
-                    true,
-                    false,
-                );
+                let alpha = prompt_alpha(st.opened_at.elapsed().as_secs_f32());
+                if alpha > 0.0 {
+                    let tip = tr(
+                        "左键拖动框选截图区域 · 右键/Esc 退出",
+                        "Drag to select area · Right-click / Esc to cancel",
+                    );
+                    let fs = prompt_font_for_height(st.screen.height as i32);
+                    let scale = fs / 12.0;
+                    let tw = (if do_core::i18n::is_en() { 360.0 } else { 290.0 }) * scale;
+                    let th = 34.0 * scale;
+                    let tx = (sw - tw) * 0.5;
+                    let ty = (sh - th) * 0.5;
+                    let bg_a = (210.0 * alpha).round().clamp(0.0, 255.0) as u8;
+                    let fg_a = (255.0 * alpha).round().clamp(0.0, 255.0) as u8;
+                    p.fill_rounded_rect(tx, ty, tw, th, 8.0, Rgba::argb(bg_a, 18, 22, 30));
+                    p.draw_text(
+                        tip,
+                        tx + 12.0,
+                        ty,
+                        tw - 24.0,
+                        th,
+                        fs,
+                        FontWeight::Normal,
+                        Rgba::argb(fg_a, 240, 244, 250),
+                        TextAlign::Center,
+                        true,
+                        false,
+                    );
+                }
             }
         }
 
@@ -2437,12 +2692,22 @@ fn draw_toolbar(p: &Painter, st: &mut ShotState, sel: RectF, sw: f32, sh: f32) {
     }
 }
 
-fn draw_annotation_live(p: &Painter, screen: &CapturedScreen, ann: &Annotation, ox: f32, oy: f32) {
+fn draw_annotation_live_buf(
+    p: &Painter,
+    buf_w: u32,
+    buf_h: u32,
+    bgra: &[u8],
+    buf_ox: f32,
+    buf_oy: f32,
+    ann: &Annotation,
+    ox: f32,
+    oy: f32,
+) {
     if let Annotation::Mosaic { x0, y0, x1, y1, block } = ann {
-        let rx = x0.min(*x1).max(0.0) as u32;
-        let ry = y0.min(*y1).max(0.0) as u32;
-        let rx1 = (x0.max(*x1) as u32).min(screen.width);
-        let ry1 = (y0.max(*y1) as u32).min(screen.height);
+        let rx = (x0.min(*x1) - buf_ox).max(0.0) as u32;
+        let ry = (y0.min(*y1) - buf_oy).max(0.0) as u32;
+        let rx1 = ((x0.max(*x1) - buf_ox).max(0.0) as u32).min(buf_w);
+        let ry1 = ((y0.max(*y1) - buf_oy).max(0.0) as u32).min(buf_h);
         let blk = (*block).max(4) as u32;
         let mut by = ry;
         while by < ry1 {
@@ -2453,16 +2718,16 @@ fn draw_annotation_live(p: &Painter, screen: &CapturedScreen, ann: &Annotation, 
                 let (mut sr, mut sg, mut sb, mut cnt) = (0u64, 0u64, 0u64, 0u64);
                 for py in by..by + bh {
                     for px in bx..bx + bw {
-                        let i = ((py * screen.width + px) * 4) as usize;
-                        sb += screen.bgra[i] as u64;
-                        sg += screen.bgra[i + 1] as u64;
-                        sr += screen.bgra[i + 2] as u64;
+                        let i = ((py * buf_w + px) * 4) as usize;
+                        sb += bgra[i] as u64;
+                        sg += bgra[i + 1] as u64;
+                        sr += bgra[i + 2] as u64;
                         cnt += 1;
                     }
                 }
                 if cnt > 0 {
                     let col = Rgba::rgb((sr / cnt) as u8, (sg / cnt) as u8, (sb / cnt) as u8);
-                    p.fill_rect(bx as f32 + ox, by as f32 + oy, bw as f32, bh as f32, col);
+                    p.fill_rect(bx as f32 + buf_ox + ox, by as f32 + buf_oy + oy, bw as f32, bh as f32, col);
                 }
                 bx += blk;
             }
@@ -2471,6 +2736,10 @@ fn draw_annotation_live(p: &Painter, screen: &CapturedScreen, ann: &Annotation, 
         return;
     }
     draw_annotation(p, ann, ox, oy);
+}
+
+fn draw_annotation_live(p: &Painter, screen: &CapturedScreen, ann: &Annotation, ox: f32, oy: f32) {
+    draw_annotation_live_buf(p, screen.width, screen.height, &screen.bgra, 0.0, 0.0, ann, ox, oy);
 }
 
 fn draw_annotation(p: &Painter, ann: &Annotation, ox: f32, oy: f32) {

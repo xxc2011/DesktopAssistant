@@ -122,6 +122,7 @@ pub enum TitleBtnKind {
     Lock,
     ViewMode,
     QuickReminder,
+    Cleaner,
     Search,
     WallPin,
     WallRandom,
@@ -408,16 +409,15 @@ pub fn draw_grid_box(
     add_btn(&mut bx, TitleBtnKind::Lock, spec.locked, false);
     add_btn(&mut bx, TitleBtnKind::ViewMode, details_mode, false);
     add_btn(&mut bx, TitleBtnKind::QuickReminder, false, false);
+    add_btn(&mut bx, TitleBtnKind::Cleaner, false, false);
+    if cfg.search.enabled {
+        add_btn(&mut bx, TitleBtnKind::Search, false, false);
+    }
 
     if is_merged {
-        // Subtle separator between window controls and tools
+        // Subtle separator between tools and wallpaper controls
         p.draw_line(bx + btn_sz - 1.0, title_y + 6.0, bx + btn_sz - 1.0, title_y + 20.0, pal.divider.with_alpha(110), 1.0);
         bx -= 4.0;
-        if cfg.search.enabled {
-            add_btn(&mut bx, TitleBtnKind::Search, false, false);
-            p.draw_line(bx + btn_sz - 1.0, title_y + 6.0, bx + btn_sz - 1.0, title_y + 20.0, pal.divider.with_alpha(110), 1.0);
-            bx -= 4.0;
-        }
         let wp_dim = !cfg.wallpaper.enabled || cfg.wallpaper.pinned;
         add_btn(&mut bx, TitleBtnKind::WallPin, cfg.wallpaper.pinned, !cfg.wallpaper.enabled);
         add_btn(&mut bx, TitleBtnKind::WallRandom, false, wp_dim);
@@ -713,6 +713,26 @@ fn draw_title_btn_icon(
                 col,
                 1.35,
             );
+        }
+        TitleBtnKind::Cleaner => {
+            // Sweeper broom + clean sparkle icon
+            p.draw_line(cx + 4.4, cy - 4.8, cx + 0.6, cy - 1.0, col, 1.55);
+            p.draw_line(cx - 2.2, cy - 2.2, cx + 2.4, cy + 2.4, col, 1.65);
+            p.draw_polyline(
+                &[
+                    (cx - 2.0, cy - 2.0),
+                    (cx - 4.8, cy + 2.0),
+                    (cx - 0.6, cy + 4.8),
+                    (cx + 2.2, cy + 2.4),
+                ],
+                col,
+                1.35,
+            );
+            p.draw_line(cx - 0.6, cy - 0.6, cx - 3.0, cy + 3.2, col, 1.1);
+            p.draw_line(cx + 0.8, cy + 0.8, cx - 1.8, cy + 4.1, col, 1.1);
+            // Tiny clean sparkle top-left
+            p.draw_line(cx - 4.2, cy - 3.4, cx - 2.4, cy - 3.4, col, 1.15);
+            p.draw_line(cx - 3.3, cy - 4.3, cx - 3.3, cy - 2.5, col, 1.15);
         }
         TitleBtnKind::Search => {
             p.stroke_ellipse(cx - 1.2, cy - 1.2, 3.6, 3.6, col, 1.5);

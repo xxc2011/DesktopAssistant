@@ -2008,6 +2008,7 @@ fn on_mouse_move(st: &mut OverlayState, x: f32, y: f32) {
                     }
                 }
                 TitleBtnKind::QuickReminder => tr("快速一次性定时提醒（倒计时）", "Quick Countdown Reminder"),
+                TitleBtnKind::Cleaner => tr("电脑清理大师（C盘瘦身与大文件清理）", "PC Cleaner Master"),
                 TitleBtnKind::Search => "快速搜索文件与应用（双击 Ctrl）",
                 TitleBtnKind::Lock => {
                     if locked {
@@ -2427,6 +2428,7 @@ fn handle_title_button(st: &mut OverlayState, bid: &str, kind: TitleBtnKind) {
             repaint_overlay(st);
         }
         TitleBtnKind::QuickReminder => (st.on_action)(OverlayAction::QuickReminder),
+        TitleBtnKind::Cleaner => (st.on_action)(OverlayAction::OpenCleaner),
         TitleBtnKind::Search => (st.on_action)(OverlayAction::ShowSearch),
         TitleBtnKind::WallPrev => (st.on_action)(OverlayAction::WallpaperStep(-1)),
         TitleBtnKind::WallNext => (st.on_action)(OverlayAction::WallpaperStep(1)),

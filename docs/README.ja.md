@@ -1,6 +1,6 @@
 <div align="center">
 
-# Desktop Assistant (Rust Edition · v2.4.21)
+# Desktop Assistant (Rust Edition · v2.4.22)
 
 **Rust + Win32 + Direct2D + WinRT で構築された約 9.5 MB の単一ポータブル実行ファイル。広告ゼロ・テレメトリゼロ・100% ローカルプライバシー優先のオールインワン Windows デスクトップ環境。**
 

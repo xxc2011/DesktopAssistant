@@ -3,9 +3,24 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.21",
+    version: "v2.4.22",
     date: "2026-12-25",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.22.exe",
+    titleZh: "桌面格子与全部分区新建格子新增「电脑清理大师」与「搜索」标题栏快捷图标",
+    titleEn: "Quick Cleaner & Search Title-Bar Icons Across Desktop Box and All Custom Boxes",
+    itemsZh: [
+      "新增「电脑清理大师」标题栏快捷图标：专门设计了斜向扫把 + 洁净星光 Direct2D 矢量图标，放在「搜索」和「定时提醒」中间，点击一键直达系统清理与 C 盘大文件扫描。",
+      "全格子工具栏统一升级：所有新建与自定义格子标题栏同步接入「搜索」与「电脑清理大师」图标，统一排列为「搜索 · 电脑清理大师 · 定时提醒 · 切换视图 · 锁定 · 贴边 · 折叠」，无需再绕道右键或托盘。"
+    ],
+    itemsEn: [
+      "Custom PC Cleaner Master Title-Bar Icon: Designed a crisp Direct2D sweeper-broom & sparkle vector icon placed between Search and Quick Reminder for one-click access to disk cleanup.",
+      "Unified Box Toolbar: Added Search and PC Cleaner Master buttons to all new and custom boxes as well, unifying the title bar layout (Search · PC Cleaner · Reminder · View Toggle · Lock · Auto-Hide · Fold)."
+    ]
+  },
+  {
+    version: "v2.4.21",
+    date: "2026-12-25",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.21.exe",
     titleZh: "区域截图（长截屏）二合一（Alt+Z）· 按住左键实时拖拽滚屏 · WPS/网页通用防切字与静态底边剥离引擎",
     titleEn: "Unified Region & Scrolling Screenshot (Alt+Z) · Live Hold-Drag Scrolling · Universal Anti-Split & Border-Trim Stitcher",

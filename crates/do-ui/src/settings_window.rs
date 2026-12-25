@@ -36,6 +36,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const WM_WINKEY_CAPTURED: u32 = WM_USER + 77;
+const WM_SETTINGS_ASYNC_DONE: u32 = WM_USER + 78;
+
+enum SettingsAsyncResult {
+    Wallpaper {
+        cfg: do_core::config::WallpaperCfg,
+        status: String,
+    },
+    NtpSpeed {
+        results: Vec<(String, String)>,
+        lan_servers: Vec<String>,
+        status: String,
+    },
+    NtpSync {
+        ntp: do_core::config::NtpCfg,
+        status: String,
+    },
+}
 
 const TABS: &[&str] = &[
     "常规",
@@ -160,6 +177,8 @@ struct SettingsState {
     last_saved_cfg: Option<AppConfig>,
     done: bool,
     status_msg: String,
+    async_busy: bool,
+    async_results: Arc<parking_lot::Mutex<Vec<SettingsAsyncResult>>>,
     on_apply: Option<Arc<dyn Fn(AppConfig) + Send + Sync>>,
 
     // Selection states for list-based tabs
@@ -249,6 +268,8 @@ pub fn show_settings_window(
             last_saved_cfg: None,
             done: false,
             status_msg: String::new(),
+            async_busy: false,
+            async_results: Arc::new(parking_lot::Mutex::new(Vec::new())),
             on_apply,
             sel_cat_idx: 0,
             sel_pin_box_idx: 0,
@@ -387,6 +408,33 @@ unsafe extern "system" fn settings_wnd_proc(
             let _ = BeginPaint(hwnd, &mut ps);
             paint_settings(st);
             let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_SETTINGS_ASYNC_DONE => {
+            let items: Vec<SettingsAsyncResult> = {
+                let mut q = st.async_results.lock();
+                std::mem::take(&mut *q)
+            };
+            st.async_busy = false;
+            for item in items {
+                match item {
+                    SettingsAsyncResult::Wallpaper { cfg, status } => {
+                        st.cfg.wallpaper = cfg;
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::NtpSpeed { results, lan_servers, status } => {
+                        st.ntp_speed_results = results;
+                        st.ntp_lan_results = lan_servers.clone();
+                        st.cfg.ntp.lan_servers = lan_servers;
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::NtpSync { ntp, status } => {
+                        st.cfg.ntp = ntp;
+                        st.status_msg = status;
+                    }
+                }
+            }
+            let _ = InvalidateRect(hwnd, None, false);
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -779,9 +827,11 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "g_tray" => st.cfg.general.show_tray_icon = !st.cfg.general.show_tray_icon,
         "g_paused" => st.cfg.general.paused = !st.cfg.general.paused,
         "g_hidenative" => st.cfg.general.hide_native_icons = !st.cfg.general.hide_native_icons,
+        "g_dblclick_toggle" => {
+            st.cfg.general.double_click_desktop_toggle = !st.cfg.general.double_click_desktop_toggle;
+        }
         "g_takeover_rc" => {
             st.cfg.general.takeover_desktop_right_click = !st.cfg.general.takeover_desktop_right_click;
-            st.cfg.general.double_click_desktop_toggle = st.cfg.general.takeover_desktop_right_click;
         }
         "g_single_click" => st.cfg.general.single_click_open = !st.cfg.general.single_click_open,
         "g_public" => st.cfg.rules.include_public_desktop = !st.cfg.rules.include_public_desktop,
@@ -1146,8 +1196,24 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         }
         "w_default_dir" => st.cfg.wallpaper.dir.clear(),
         "w_download" => {
-            let (ok, fail) = wallpaper::fetch_batch(&mut st.cfg.wallpaper, 3, true);
-            st.status_msg = format!("{}: {} ok, {} fail", t("壁纸下载完成"), ok, fail);
+            if st.async_busy {
+                st.status_msg = t("已有后台任务正在进行，请稍候…").to_string();
+                return;
+            }
+            st.async_busy = true;
+            st.status_msg = t("正在后台下载最近壁纸，请稍候…").to_string();
+            let mut wp_cfg = st.cfg.wallpaper.clone();
+            let q = st.async_results.clone();
+            let hwnd_raw = st.hwnd.0 as isize;
+            let done_prefix = t("壁纸下载完成").to_string();
+            std::thread::spawn(move || {
+                let (ok, fail) = wallpaper::fetch_batch(&mut wp_cfg, 3, true);
+                let status = format!("{}: {} ok, {} fail", done_prefix, ok, fail);
+                q.lock().push(SettingsAsyncResult::Wallpaper { cfg: wp_cfg, status });
+                unsafe {
+                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                }
+            });
         }
         "w_apply_today" => {
             if let Some(first) = st.cfg.wallpaper.days.first().cloned() {
@@ -2196,56 +2262,114 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
             st.cfg.ntp.interval_hours = opts[(p + 1) % opts.len()];
         }
         "ntp_speed" => {
-            let mut srvs: Vec<String> = ntp::BUILTIN_SERVERS.iter().map(|s| s.to_string()).collect();
-            for custom in &st.cfg.ntp.servers {
-                if !srvs.iter().any(|s| s.eq_ignore_ascii_case(custom)) {
-                    srvs.push(custom.clone());
-                }
+            if st.async_busy {
+                st.status_msg = t("已有后台任务正在进行，请稍候…").to_string();
+                return;
             }
-            let res = ntp::probe_many(&srvs, ntp::DEFAULT_TIMEOUT_MS);
-            st.ntp_speed_results = res
-                .into_iter()
-                .map(|r| (r.server.clone(), format_ntp_probe(&r)))
-                .collect();
-            if st.cfg.ntp.lan_detect {
-                let lan = ntp::discover_lan_servers();
-                st.ntp_lan_results = lan.iter().map(|r| r.server.clone()).collect();
-                for r in lan {
-                    let formatted = format_ntp_probe(&r);
-                    if let Some(existing) = st.ntp_speed_results.iter_mut().find(|(s, _)| s == &r.server) {
-                        existing.1 = formatted;
-                    } else {
-                        st.ntp_speed_results.push((r.server, formatted));
+            st.async_busy = true;
+            st.status_msg = t("正在后台测速与侦测内网 NTP 服务器，请稍候…").to_string();
+            let custom_srvs = st.cfg.ntp.servers.clone();
+            let lan_detect = st.cfg.ntp.lan_detect;
+            let q = st.async_results.clone();
+            let hwnd_raw = st.hwnd.0 as isize;
+            let done_msg = t("NTP 服务器测速与层级检测完成").to_string();
+            std::thread::spawn(move || {
+                let mut srvs: Vec<String> = ntp::BUILTIN_SERVERS.iter().map(|s| s.to_string()).collect();
+                for custom in &custom_srvs {
+                    if !srvs.iter().any(|s| s.eq_ignore_ascii_case(custom)) {
+                        srvs.push(custom.clone());
                     }
                 }
-                st.cfg.ntp.lan_servers = st.ntp_lan_results.clone();
-            }
-            st.status_msg = t("NTP 服务器测速与层级检测完成").to_string();
+                let res = ntp::probe_many(&srvs, ntp::DEFAULT_TIMEOUT_MS);
+                let mut results: Vec<(String, String)> = res
+                    .into_iter()
+                    .map(|r| (r.server.clone(), format_ntp_probe(&r)))
+                    .collect();
+                let mut lan_servers = Vec::new();
+                if lan_detect {
+                    let lan = ntp::discover_lan_servers();
+                    lan_servers = lan.iter().map(|r| r.server.clone()).collect();
+                    for r in lan {
+                        let formatted = format_ntp_probe(&r);
+                        if let Some(existing) = results.iter_mut().find(|(s, _)| s == &r.server) {
+                            existing.1 = formatted;
+                        } else {
+                            results.push((r.server, formatted));
+                        }
+                    }
+                }
+                q.lock().push(SettingsAsyncResult::NtpSpeed {
+                    results,
+                    lan_servers,
+                    status: done_msg,
+                });
+                unsafe {
+                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                }
+            });
         }
         "ntp_sync_now" => {
-            if do_core::diagnostics::is_elevated() {
-                let r = ntp::sync_now(&mut st.cfg.ntp, true);
-                st.status_msg = i18n::translate_runtime_msg(&r.detail);
-            } else {
-                let args = format!("--ntp-sync --data \"{}\"", app_info::data_dir().display());
-                match do_core::diagnostics::run_elevated_and_wait(&args, 15_000) {
-                    Ok(_) => {
+            if st.async_busy {
+                st.status_msg = t("已有后台任务正在进行，请稍候…").to_string();
+                return;
+            }
+            st.async_busy = true;
+            st.status_msg = t("正在后台执行 NTP 对时，请稍候…").to_string();
+            let mut ntp_cfg = st.cfg.ntp.clone();
+            let q = st.async_results.clone();
+            let hwnd_raw = st.hwnd.0 as isize;
+            let ok_lbl = t("已完成独立提权系统校时").to_string();
+            let ok_task_lbl = t("已通过已注册提权任务静默校时（无黑屏弹窗）").to_string();
+            std::thread::spawn(move || {
+                let status = if do_core::diagnostics::is_elevated() {
+                    let r = ntp::sync_now(&mut ntp_cfg, true);
+                    i18n::translate_runtime_msg(&r.detail)
+                } else {
+                    // Prefer already-registered elevated scheduled task to avoid UAC black-screen flash
+                    let task_status = ntp::query_ntp_task(ntp_cfg.auto_sync, ntp_cfg.interval_hours, "");
+                    let ran_task = if task_status.exists {
+                        use std::os::windows::process::CommandExt;
+                        let out = std::process::Command::new("schtasks")
+                            .args(["/Run", "/TN", ntp::NTP_TASK_NAME])
+                            .creation_flags(0x08000000)
+                            .output();
+                        matches!(out, Ok(o) if o.status.success())
+                    } else {
+                        false
+                    };
+                    if ran_task {
+                        std::thread::sleep(std::time::Duration::from_millis(1600));
                         let latest = AppConfig::load();
-                        st.cfg.ntp.records = latest.ntp.records;
-                        st.status_msg = st
-                            .cfg
-                            .ntp
+                        ntp_cfg.records = latest.ntp.records;
+                        ntp_cfg
                             .records
                             .last()
-                            .map(|r| format!("{}: {} ({})", t("已完成独立提权系统校时"), r.detail, r.server))
-                            .unwrap_or_else(|| t("已完成独立提权系统校时").to_string());
+                            .map(|r| format!("{}: {} ({})", ok_task_lbl, r.detail, r.server))
+                            .unwrap_or(ok_task_lbl)
+                    } else {
+                        let args = format!("--ntp-sync --data \"{}\"", app_info::data_dir().display());
+                        match do_core::diagnostics::run_elevated_and_wait(&args, 15_000) {
+                            Ok(_) => {
+                                let latest = AppConfig::load();
+                                ntp_cfg.records = latest.ntp.records;
+                                ntp_cfg
+                                    .records
+                                    .last()
+                                    .map(|r| format!("{}: {} ({})", ok_lbl, r.detail, r.server))
+                                    .unwrap_or(ok_lbl)
+                            }
+                            Err(e) => {
+                                let r = ntp::sync_now(&mut ntp_cfg, false);
+                                format!("({}) {}", e, r.detail)
+                            }
+                        }
                     }
-                    Err(e) => {
-                        let r = ntp::sync_now(&mut st.cfg.ntp, false);
-                        st.status_msg = format!("({}) {}", e, r.detail);
-                    }
+                };
+                q.lock().push(SettingsAsyncResult::NtpSync { ntp: ntp_cfg, status });
+                unsafe {
+                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
                 }
-            }
+            });
         }
         "ntp_reg_task" => {
             let res: Result<(), String> = if do_core::diagnostics::is_elevated() {
@@ -2912,11 +3036,21 @@ fn draw_tab_general(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
     checkbox_row(p, st, "g_tray", tr("显示托盘图标", "Show system tray icon"), st.cfg.general.show_tray_icon, lx, &mut ly, cw);
     checkbox_row(p, st, "g_paused", tr("暂停整理（临时冻结，格子保留现状）", "Pause organizing (freeze layout)"), st.cfg.general.paused, lx, &mut ly, cw);
     checkbox_row(p, st, "g_hidenative", tr("隐藏原生桌面图标（退出时自动恢复）", "Hide native desktop icons (restore on exit)"), st.cfg.general.hide_native_icons, lx, &mut ly, cw);
+    checkbox_row(
+        p,
+        st,
+        "g_dblclick_toggle",
+        tr("双击桌面空白处隐藏所有格子并还原桌面图标（再双击恢复）", "Double-click empty desktop to hide boxes & restore icons (again to show)"),
+        st.cfg.general.double_click_desktop_toggle,
+        lx,
+        &mut ly,
+        cw,
+    );
     checkbox_row_warn(
         p,
         st,
         "g_takeover_rc",
-        tr("接管桌面右键，并支持双击空白处显隐格子", "Take over desktop right-click & double-click to toggle boxes"),
+        tr("接管桌面空白处右键菜单", "Take over empty desktop right-click menu"),
         tr("【谨慎启用】", "[Use with caution]"),
         st.cfg.general.takeover_desktop_right_click,
         lx,

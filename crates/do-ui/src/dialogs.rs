@@ -3428,20 +3428,28 @@ fn _keep_quit() {
 }
 
 struct QuickReminderState {
-    edit_hour: HWND,
-    edit_min: HWND,
-    edit_name: HWND,
+    surface: crate::d2d::HwndSurface,
+    pal: do_core::palette::Palette,
+    scale: f32,
+    w_dip: f32,
+    h_dip: f32,
+    hours: i32,
+    minutes: i32,
+    name: String,
     presets: Vec<String>,
+    hits: Vec<(String, crate::overlay_widgets::RectF)>,
+    hovered: Option<String>,
+    dragging: Option<(i32, i32, i32, i32)>,
     accepted: bool,
     done: bool,
 }
 
-/// Shows a compact dialog to quickly create a one-shot countdown reminder:
-/// pick hours first, then minutes, then select/enter reminder name, and save.
-pub fn show_quick_reminder_dialog(presets: &[String]) -> Option<(i32, i32, String)> {
+/// Shows a Direct2D theme-matched dialog (consistent with the Settings window) to quickly
+/// create a one-shot countdown reminder: pick hours first, then minutes, then name, and save.
+pub fn show_quick_reminder_dialog(presets: &[String], theme: &str) -> Option<(i32, i32, String)> {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
-        let cls = to_wide("DesktopOrganizerQuickReminderDlg");
+        let cls = to_wide("DesktopOrganizerQuickReminderD2D");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(quick_reminder_proc),
             hInstance: hinst.into(),
@@ -3450,212 +3458,236 @@ pub fn show_quick_reminder_dialog(presets: &[String]) -> Option<(i32, i32, Strin
                 windows::Win32::UI::WindowsAndMessaging::IDC_ARROW,
             )
             .unwrap_or_default(),
-            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(GetStockObject(WHITE_BRUSH).0),
             lpszClassName: PCWSTR(cls.as_ptr()),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);
 
-        let (sw, sh) = screen_size();
-        let w = sc(440).min(sw - 32);
-        let h = sc(305).min(sh - 48);
-        let mut st = Box::new(QuickReminderState {
-            edit_hour: HWND::default(),
-            edit_min: HWND::default(),
-            edit_name: HWND::default(),
-            presets: if presets.is_empty() {
-                vec!["吃饭".to_string(), "下班".to_string(), "开会".to_string()]
-            } else {
-                presets.to_vec()
-            },
-            accepted: false,
-            done: false,
-        });
-        let st_ptr = &mut *st as *mut QuickReminderState;
+        let scale = (sc(100) as f32 / 100.0).clamp(1.0, 2.5);
+        let w_dip = 468.0f32;
+        let h_dip = 368.0f32;
+        let pw = (w_dip * scale).round() as i32;
+        let ph = (h_dip * scale).round() as i32;
+        let wa = do_core::native::work_area();
+        let x = wa.left + ((wa.right - wa.left - pw) / 2).max(0);
+        let y = wa.top + ((wa.bottom - wa.top - ph) / 2).max(0);
 
-        let title = to_wide(tr("快速一次性提醒（倒计时）", "Quick Countdown Reminder"));
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_DLGMODALFRAME,
+            WS_EX_TOPMOST | windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW,
             PCWSTR(cls.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU,
-            (sw - w) / 2,
-            (sh - h) / 2,
-            w,
-            h,
+            PCWSTR::null(),
+            WS_POPUP,
+            x,
+            y,
+            pw,
+            ph,
             HWND::default(),
             HMENU::default(),
             hinst,
             None,
         )
         .ok()?;
+
+        let Ok(surface) = crate::d2d::HwndSurface::new(hwnd, pw as u32, ph as u32) else {
+            let _ = DestroyWindow(hwnd);
+            return None;
+        };
+        surface.set_dpi(96.0 * scale);
+
+        let preset_list = if presets.is_empty() {
+            vec!["吃饭".to_string(), "下班".to_string(), "开会".to_string()]
+        } else {
+            presets.to_vec()
+        };
+        let default_name = preset_list.first().cloned().unwrap_or_else(|| "吃饭".to_string());
+        let pal = do_core::palette::Palette::for_theme(theme);
+
+        let mut st = Box::new(QuickReminderState {
+            surface,
+            pal,
+            scale,
+            w_dip,
+            h_dip,
+            hours: 0,
+            minutes: 15,
+            name: default_name,
+            presets: preset_list,
+            hits: Vec::new(),
+            hovered: None,
+            dragging: None,
+            accepted: false,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut QuickReminderState;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
 
-        let font = create_ui_font(sc(15), false);
-        let font_bold = create_ui_font(sc(15), true);
-        let static_cls = to_wide("STATIC");
-        let edit_cls = to_wide("EDIT");
-        let btn_cls = to_wide("BUTTON");
-
-        let mk_lbl = |txt: &str, x: i32, y: i32, lw: i32, lh: i32| {
-            let tw = to_wide(txt);
-            if let Ok(c) = CreateWindowExW(
-                Default::default(),
-                PCWSTR(static_cls.as_ptr()),
-                PCWSTR(tw.as_ptr()),
-                WS_CHILD | WS_VISIBLE,
-                sc(x),
-                sc(y),
-                sc(lw),
-                sc(lh),
-                hwnd,
-                HMENU::default(),
-                hinst,
-                None,
-            ) {
-                set_font(c, font_bold);
-            }
-        };
-
-        let mk_btn = |txt: &str, id: usize, x: i32, y: i32, bw: i32, bh: i32, def: bool| {
-            let tw = to_wide(txt);
-            let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | if def { windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(0x0001) } else { Default::default() };
-            if let Ok(c) = CreateWindowExW(
-                Default::default(),
-                PCWSTR(btn_cls.as_ptr()),
-                PCWSTR(tw.as_ptr()),
-                style,
-                sc(x),
-                sc(y),
-                sc(bw),
-                sc(bh),
-                hwnd,
-                HMENU(id as *mut _),
-                hinst,
-                None,
-            ) {
-                set_font(c, if def { font_bold } else { font });
-            }
-        };
-
-        // 1. Hours row
-        mk_lbl(tr("1. 小时后：", "1. Hours:"), 16, 18, 92, 24);
-        let hw0 = to_wide("0");
-        st.edit_hour = CreateWindowExW(
-            Default::default(),
-            PCWSTR(edit_cls.as_ptr()),
-            PCWSTR(hw0.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
-            sc(110),
-            sc(16),
-            sc(46),
-            sc(26),
-            hwnd,
-            HMENU(901 as *mut _),
-            hinst,
-            None,
-        )
-        .unwrap_or_default();
-        set_font(st.edit_hour, font);
-        for (i, hv) in [0i32, 1, 2, 3, 4].iter().enumerate() {
-            mk_btn(&format!("{}h", hv), 910 + i, 166 + (i as i32) * 50, 16, 44, 26, false);
-        }
-
-        // 2. Minutes row
-        mk_lbl(tr("2. 分钟后：", "2. Minutes:"), 16, 58, 92, 24);
-        let mw0 = to_wide("15");
-        st.edit_min = CreateWindowExW(
-            Default::default(),
-            PCWSTR(edit_cls.as_ptr()),
-            PCWSTR(mw0.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
-            sc(110),
-            sc(56),
-            sc(46),
-            sc(26),
-            hwnd,
-            HMENU(902 as *mut _),
-            hinst,
-            None,
-        )
-        .unwrap_or_default();
-        set_font(st.edit_min, font);
-        for (i, mv) in [5i32, 10, 15, 30, 45].iter().enumerate() {
-            mk_btn(&format!("{}m", mv), 920 + i, 166 + (i as i32) * 50, 56, 44, 26, false);
-        }
-
-        // 3. Reminder name + presets
-        mk_lbl(tr("3. 提醒名称：", "3. Name:"), 16, 100, 96, 24);
-        let default_name = st.presets.first().cloned().unwrap_or_else(|| "吃饭".to_string());
-        let nw0 = to_wide(&default_name);
-        st.edit_name = CreateWindowExW(
-            Default::default(),
-            PCWSTR(edit_cls.as_ptr()),
-            PCWSTR(nw0.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
-            sc(110),
-            sc(98),
-            sc(300),
-            sc(26),
-            hwnd,
-            HMENU(903 as *mut _),
-            hinst,
-            None,
-        )
-        .unwrap_or_default();
-        set_font(st.edit_name, font);
-
-        let mut px = 16i32;
-        let mut py = 138i32;
-        let preset_snap = st.presets.clone();
-        for (i, p_name) in preset_snap.iter().take(6).enumerate() {
-            let bw = ((p_name.chars().count() as i32) * 18 + 24).clamp(64, 120);
-            if px + bw > 416 {
-                px = 16;
-                py += 32;
-            }
-            mk_btn(p_name, 940 + i, px, py, bw, 26, false);
-            px += bw + 8;
-        }
-
-        mk_btn(tr("保存提醒", "Save Reminder"), 905, 198, 214, 108, 32, true);
-        mk_btn(tr("取消", "Cancel"), 906, 316, 214, 94, 32, false);
-
         let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+        do_core::native::try_force_foreground(hwnd);
+        paint_quick_reminder(&mut st);
 
         let mut msg = MSG::default();
         while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).into() {
-            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
-                st.accepted = false;
-                st.done = true;
-                break;
+            if msg.message == WM_KEYDOWN {
+                if msg.wParam.0 == 0x1B {
+                    st.accepted = false;
+                    st.done = true;
+                    break;
+                } else if msg.wParam.0 == 0x0D {
+                    st.accepted = st.hours > 0 || st.minutes > 0;
+                    st.done = true;
+                    break;
+                }
             }
-            if !windows::Win32::UI::WindowsAndMessaging::IsDialogMessageW(hwnd, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
 
-        let res = if st.accepted {
-            let hrs = get_edit_text(st.edit_hour).trim().parse::<i32>().unwrap_or(0).clamp(0, 72);
-            let mins = get_edit_text(st.edit_min).trim().parse::<i32>().unwrap_or(0).clamp(0, 59);
-            let name = get_edit_text(st.edit_name).trim().to_string();
-            let final_name = if name.is_empty() { "定时提醒".to_string() } else { name };
-            if hrs == 0 && mins == 0 {
-                None
-            } else {
-                Some((hrs, mins, final_name))
-            }
+        let res = if st.accepted && (st.hours > 0 || st.minutes > 0) {
+            let nm = st.name.trim();
+            Some((
+                st.hours.clamp(0, 72),
+                st.minutes.clamp(0, 59),
+                if nm.is_empty() { "定时提醒".to_string() } else { nm.to_string() },
+            ))
         } else {
             None
         };
 
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
-        let _ = DeleteObject(font);
-        let _ = DeleteObject(font_bold);
         res
     }
+}
+
+fn paint_quick_reminder(st: &mut QuickReminderState) {
+    let pal = st.pal;
+    let Ok(rt) = st.surface.begin_draw(pal.panel_bg) else {
+        return;
+    };
+    let p = crate::d2d::Painter::new(&rt);
+    let w = st.w_dip;
+    let h = st.h_dip;
+    st.hits.clear();
+
+    // Settings-window style rounded card & top accent header
+    p.fill_rounded_rect(0.0, 0.0, w, h, 12.0, pal.panel_bg);
+    p.fill_rounded_rect(1.0, 1.0, w - 2.0, 44.0, 11.0, pal.panel_sub);
+    p.fill_rect(1.0, 24.0, w - 2.0, 21.0, pal.panel_sub);
+    p.fill_rect(14.0, 0.0, w - 28.0, 3.0, pal.accent);
+    p.draw_line(1.0, 45.0, w - 1.0, 45.0, pal.divider, 1.0);
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+
+    p.draw_text(
+        tr("快速一次性定时提醒（倒计时）", "Quick Countdown Reminder"),
+        18.0,
+        10.0,
+        w - 64.0,
+        26.0,
+        13.5,
+        crate::d2d::FontWeight::SemiBold,
+        pal.text,
+        crate::d2d::TextAlign::Left,
+        true,
+        false,
+    );
+
+    let x_rc = crate::overlay_widgets::RectF::new(w - 36.0, 10.0, 26.0, 26.0);
+    if st.hovered.as_deref() == Some("close") {
+        p.fill_rounded_rect(x_rc.x, x_rc.y, x_rc.w, x_rc.h, 6.0, pal.row_hover);
+    }
+    p.draw_text("×", x_rc.x, x_rc.y - 1.0, x_rc.w, x_rc.h, 16.0, crate::d2d::FontWeight::Normal, pal.text_sub, crate::d2d::TextAlign::Center, true, false);
+    st.hits.push(("close".to_string(), x_rc));
+
+    let mut draw_chip = |cmd: String, lbl: &str, rx: f32, ry: f32, rw: f32, rh: f32, active: bool| {
+        let rc = crate::overlay_widgets::RectF::new(rx, ry, rw, rh);
+        let hov = st.hovered.as_deref() == Some(cmd.as_str());
+        if active {
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, pal.accent);
+            p.draw_text(lbl, rc.x, rc.y, rc.w, rc.h, 11.5, crate::d2d::FontWeight::SemiBold, do_core::palette::Rgba::rgb(255, 255, 255), crate::d2d::TextAlign::Center, true, false);
+        } else {
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, if hov { pal.row_hover } else { pal.panel_sub });
+            p.stroke_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, pal.panel_border, 1.0, false);
+            p.draw_text(lbl, rc.x, rc.y, rc.w, rc.h, 11.5, crate::d2d::FontWeight::Normal, pal.text, crate::d2d::TextAlign::Center, true, false);
+        }
+        st.hits.push((cmd, rc));
+    };
+
+    let pad = 18.0f32;
+    let cw = w - pad * 2.0;
+    let mut cy = 56.0f32;
+
+    // 1. Hours card
+    p.draw_text(tr("1. 选择小时后：", "1. Hours:"), pad, cy, 120.0, 26.0, 12.0, crate::d2d::FontWeight::SemiBold, pal.text, crate::d2d::TextAlign::Left, true, false);
+    draw_chip("h_dec".to_string(), "−", pad + 124.0, cy, 28.0, 26.0, false);
+    draw_chip("h_pick".to_string(), &format!("{} {}", st.hours, tr("小时", "hr")), pad + 158.0, cy, 78.0, 26.0, false);
+    draw_chip("h_inc".to_string(), "+", pad + 242.0, cy, 28.0, 26.0, false);
+    cy += 32.0;
+    let h_vals = [0i32, 1, 2, 3, 4, 5, 6];
+    let hw = (cw - 6.0 * (h_vals.len() as f32 - 1.0)) / (h_vals.len() as f32);
+    for (i, hv) in h_vals.iter().enumerate() {
+        draw_chip(format!("h_set_{}", hv), &format!("{}h", hv), pad + (i as f32) * (hw + 6.0), cy, hw, 26.0, st.hours == *hv);
+    }
+    cy += 38.0;
+
+    // 2. Minutes card
+    p.draw_text(tr("2. 选择分钟后：", "2. Minutes:"), pad, cy, 120.0, 26.0, 12.0, crate::d2d::FontWeight::SemiBold, pal.text, crate::d2d::TextAlign::Left, true, false);
+    draw_chip("m_dec".to_string(), "−", pad + 124.0, cy, 28.0, 26.0, false);
+    draw_chip("m_pick".to_string(), &format!("{} {}", st.minutes, tr("分钟", "min")), pad + 158.0, cy, 78.0, 26.0, false);
+    draw_chip("m_inc".to_string(), "+", pad + 242.0, cy, 28.0, 26.0, false);
+    cy += 32.0;
+    let m_vals = [0i32, 5, 10, 15, 20, 30, 45];
+    let mw = (cw - 6.0 * (m_vals.len() as f32 - 1.0)) / (m_vals.len() as f32);
+    for (i, mv) in m_vals.iter().enumerate() {
+        draw_chip(format!("m_set_{}", mv), &format!("{}m", mv), pad + (i as f32) * (mw + 6.0), cy, mw, 26.0, st.minutes == *mv);
+    }
+    cy += 40.0;
+
+    // 3. Name + presets
+    p.draw_text(tr("3. 选择或输入提醒名称：", "3. Reminder Name:"), pad, cy, 180.0, 24.0, 12.0, crate::d2d::FontWeight::SemiBold, pal.text, crate::d2d::TextAlign::Left, true, false);
+    draw_chip("name_custom".to_string(), &format!("{}  ✎", st.name), pad + 186.0, cy, cw - 186.0, 26.0, false);
+    cy += 32.0;
+
+    let mut px = pad;
+    let preset_snap = st.presets.clone();
+    for (i, pname) in preset_snap.iter().take(6).enumerate() {
+        let bw = ((pname.chars().count() as f32) * 14.0 + 24.0).clamp(56.0, 112.0);
+        if px + bw > pad + cw {
+            break;
+        }
+        let active = st.name == *pname;
+        draw_chip(format!("p_set_{}", i), pname, px, cy, bw, 26.0, active);
+        px += bw + 8.0;
+    }
+    cy += 38.0;
+
+    // Target clock preview banner
+    let target_dt = chrono::Local::now() + chrono::Duration::seconds((st.hours as i64) * 3600 + (st.minutes as i64) * 60);
+    let preview_txt = if do_core::i18n::is_en() {
+        format!(
+            "⏰ In {}h {}m ({}) · \"{}\"",
+            st.hours,
+            st.minutes,
+            target_dt.format("%H:%M"),
+            st.name
+        )
+    } else {
+        format!(
+            "⏰ 将在 {} 小时 {} 分钟后（{}）提醒：「{}」",
+            st.hours,
+            st.minutes,
+            target_dt.format("%H:%M"),
+            st.name
+        )
+    };
+    p.fill_rounded_rect(pad, cy, cw, 28.0, 6.0, pal.accent.with_alpha(26));
+    p.draw_text(&preview_txt, pad + 10.0, cy, cw - 20.0, 28.0, 11.5, crate::d2d::FontWeight::SemiBold, pal.accent_text, crate::d2d::TextAlign::Left, true, false);
+
+    // Bottom buttons (Save + Cancel)
+    let by = h - 48.0;
+    draw_chip("save".to_string(), tr("保存提醒", "Save"), w - pad - 208.0, by, 108.0, 32.0, true);
+    draw_chip("close".to_string(), tr("取消", "Cancel"), w - pad - 92.0, by, 92.0, 32.0, false);
+
+    let _ = st.surface.end_draw();
 }
 
 unsafe extern "system" fn quick_reminder_proc(
@@ -3668,31 +3700,115 @@ unsafe extern "system" fn quick_reminder_proc(
     if !ptr.is_null() {
         let st = &mut *ptr;
         match msg {
-            WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as usize;
-                match id {
-                    910..=914 => {
-                        let vals = ["0", "1", "2", "3", "4"];
-                        set_edit_text(st.edit_hour, vals[id - 910]);
-                    }
-                    920..=924 => {
-                        let vals = ["5", "10", "15", "30", "45"];
-                        set_edit_text(st.edit_min, vals[id - 920]);
-                    }
-                    940..=949 => {
-                        if let Some(p) = st.presets.get(id - 940) {
-                            set_edit_text(st.edit_name, p);
+            windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => return LRESULT(1),
+            windows::Win32::UI::WindowsAndMessaging::WM_PAINT => {
+                let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
+                let _ = windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps);
+                paint_quick_reminder(st);
+                let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE => {
+                let px = ((lparam.0 & 0xFFFF) as i16) as f32 / st.scale;
+                let py = (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / st.scale;
+                if let Some((sx, sy, wx, wy)) = st.dragging {
+                    let cur = do_core::native::cursor_pos();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wx + (cur.x - sx),
+                        wy + (cur.y - sy),
+                        0,
+                        0,
+                        windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                    );
+                    return LRESULT(0);
+                }
+                let next_hov = st.hits.iter().rev().find(|(_, r)| r.contains(px, py)).map(|(id, _)| id.clone());
+                if next_hov != st.hovered {
+                    st.hovered = next_hov;
+                    paint_quick_reminder(st);
+                }
+                return LRESULT(0);
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN => {
+                let px = ((lparam.0 & 0xFFFF) as i16) as f32 / st.scale;
+                let py = (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / st.scale;
+                if let Some((cmd, _)) = st.hits.iter().rev().find(|(_, r)| r.contains(px, py)).cloned() {
+                    match cmd.as_str() {
+                        "close" => {
+                            st.accepted = false;
+                            st.done = true;
                         }
+                        "save" => {
+                            if st.hours == 0 && st.minutes == 0 {
+                                msg_warn(tr("时间无效", "Invalid Time"), tr("请先选择大于 0 的小时或分钟数。", "Please select at least 1 minute or hour."));
+                            } else {
+                                st.accepted = true;
+                                st.done = true;
+                            }
+                        }
+                        "h_dec" => st.hours = (st.hours - 1).max(0),
+                        "h_inc" => st.hours = (st.hours + 1).min(72),
+                        "m_dec" => st.minutes = (st.minutes - 1).max(0),
+                        "m_inc" => st.minutes = (st.minutes + 1).min(59),
+                        "h_pick" => {
+                            if let Some(raw) = prompt_input(tr("输入小时数", "Enter Hours"), tr("请输入 0~72 之间的整数小时：", "Enter hours (0-72):"), &st.hours.to_string(), false) {
+                                if let Ok(v) = raw.trim().parse::<i32>() {
+                                    st.hours = v.clamp(0, 72);
+                                }
+                            }
+                        }
+                        "m_pick" => {
+                            if let Some(raw) = prompt_input(tr("输入分钟数", "Enter Minutes"), tr("请输入 0~59 之间的整数分钟：", "Enter minutes (0-59):"), &st.minutes.to_string(), false) {
+                                if let Ok(v) = raw.trim().parse::<i32>() {
+                                    st.minutes = v.clamp(0, 59);
+                                }
+                            }
+                        }
+                        "name_custom" => {
+                            if let Some(raw) = prompt_input(tr("提醒名称", "Reminder Name"), tr("输入提醒名称（如 吃饭 / 下班 / 开会）：", "Enter reminder name:"), &st.name, false) {
+                                if !raw.trim().is_empty() {
+                                    st.name = raw.trim().to_string();
+                                }
+                            }
+                        }
+                        other if other.starts_with("h_set_") => {
+                            if let Ok(v) = other[6..].parse::<i32>() {
+                                st.hours = v.clamp(0, 72);
+                            }
+                        }
+                        other if other.starts_with("m_set_") => {
+                            if let Ok(v) = other[6..].parse::<i32>() {
+                                st.minutes = v.clamp(0, 59);
+                            }
+                        }
+                        other if other.starts_with("p_set_") => {
+                            if let Ok(i) = other[6..].parse::<usize>() {
+                                if let Some(p) = st.presets.get(i) {
+                                    st.name = p.clone();
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    905 | 1 => {
-                        st.accepted = true;
-                        st.done = true;
-                    }
-                    906 | 2 => {
-                        st.accepted = false;
-                        st.done = true;
-                    }
-                    _ => {}
+                    paint_quick_reminder(st);
+                    return LRESULT(0);
+                }
+                if py <= 45.0 {
+                    let cur = do_core::native::cursor_pos();
+                    let mut rc = windows::Win32::Foundation::RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
+                    st.dragging = Some((cur.x, cur.y, rc.left, rc.top));
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
                 }
                 return LRESULT(0);
             }

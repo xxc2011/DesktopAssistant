@@ -423,7 +423,7 @@ pub struct GeneralCfg {
     pub hide_native_icons: bool,
     #[serde(default)]
     pub takeover_desktop_right_click: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub double_click_desktop_toggle: bool,
     #[serde(default)]
     pub paused: bool,
@@ -464,7 +464,7 @@ impl Default for GeneralCfg {
             last_update_check_ts: 0,
             hide_native_icons: true,
             takeover_desktop_right_click: false,
-            double_click_desktop_toggle: false,
+            double_click_desktop_toggle: true,
             paused: false,
             single_click_open: false,
             backup_dir: String::new(),

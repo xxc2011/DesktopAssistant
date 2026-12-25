@@ -763,11 +763,12 @@ fn apply_runtime_settings(st: &mut ControllerState) {
 
     let overlay_vis = st.overlay.is_visible();
     DesktopRightClick::set_enabled(cfg.general.takeover_desktop_right_click && overlay_vis);
-    DesktopRightClick::set_dblclick_enabled(cfg.general.takeover_desktop_right_click);
+    DesktopRightClick::set_dblclick_enabled(cfg.general.double_click_desktop_toggle);
     if !cfg.general.takeover_desktop_right_click || !overlay_vis {
         native::ensure_defview_visible();
     }
-    let _ = native::set_native_icons_visible(!cfg.general.hide_native_icons);
+    let should_hide_native = cfg.general.hide_native_icons && overlay_vis;
+    let _ = native::set_native_icons_visible(!should_hide_native);
 
     DoubleCtrlHook::set_enabled(cfg.search.enabled && cfg.search.double_ctrl);
     weather::set_ttl_hours(cfg.weather.refresh_hours);
@@ -1054,8 +1055,11 @@ fn handle_overlay_action(st: &mut ControllerState, act: OverlayAction) {
             }
         }
         OverlayAction::QuickReminder => {
-            let presets = st.cfg.lock().reminders.presets.clone();
-            if let Some((hrs, mins, name)) = dialogs::show_quick_reminder_dialog(&presets) {
+            let (presets, theme) = {
+                let g = st.cfg.lock();
+                (g.reminders.presets.clone(), g.appearance.theme.clone())
+            };
+            if let Some((hrs, mins, name)) = dialogs::show_quick_reminder_dialog(&presets, &theme) {
                 let target_ts = chrono::Local::now().timestamp() + (hrs as i64) * 3600 + (mins as i64) * 60;
                 let mut g = st.cfg.lock();
                 g.reminders.enabled = true;
@@ -1100,12 +1104,10 @@ fn handle_overlay_action(st: &mut ControllerState, act: OverlayAction) {
             let next = {
                 let mut g = st.cfg.lock();
                 g.general.takeover_desktop_right_click = !g.general.takeover_desktop_right_click;
-                g.general.double_click_desktop_toggle = g.general.takeover_desktop_right_click;
                 let _ = g.save(false);
                 g.general.takeover_desktop_right_click
             };
             DesktopRightClick::set_enabled(next && st.overlay.is_visible());
-            DesktopRightClick::set_dblclick_enabled(next);
             if !next {
                 native::ensure_defview_visible();
             }
@@ -1758,12 +1760,10 @@ fn show_tray_menu(st: &mut ControllerState) {
                 let next = {
                     let mut g = st.cfg.lock();
                     g.general.takeover_desktop_right_click = !g.general.takeover_desktop_right_click;
-                    g.general.double_click_desktop_toggle = g.general.takeover_desktop_right_click;
                     let _ = g.save(false);
                     g.general.takeover_desktop_right_click
                 };
                 DesktopRightClick::set_enabled(next && st.overlay.is_visible());
-                DesktopRightClick::set_dblclick_enabled(next);
                 if !next {
                     native::ensure_defview_visible();
                 }

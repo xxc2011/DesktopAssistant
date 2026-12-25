@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.18",
+  "version": "2.4.19",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.18",
-  "notes_zh": "1. 修复中国天气网 7 天预报页因携带 Referer 触发 403 导致一周天气预报空白的问题（实况保留 Referer，7 日预报去除 Referer 并附带 Open-Meteo 兜底），现已完整显示实况与 7 日天气预报；2. 包含 v2.4.17 全部特性：后台定时提醒（支持 7 种手机闹钟式重复规则、5 分钟四角倒计时、Direct2D 主题提醒弹窗）、格子文件 OLE 跨程序拖放、格子空白处原生桌面右键与防重叠紧贴布局。",
-  "notes_en": "1. Fixed 7-day weather forecast appearing blank due to a 403 WAF response on weather.com.cn when sending a Referer header (live conditions keep Referer, 7-day forecast omits it with Open-Meteo fallback); 2. Includes all v2.4.17 features: background scheduled reminders, OLE cross-app file drag-and-drop, native desktop menu on box empty space, and zero-overlap flush box layout."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.19",
+  "notes_zh": "1. 彻底消除设置页操作导致桌面闪黑的问题：壁纸下载、NTP 测速与系统对时全面升级为后台异步执行（不阻塞主 UI 线程），且对时优先静默触发已注册提权任务避免 UAC 黑屏闪动；2. 独立恢复「双击桌面空白处隐藏所有格子并还原桌面图标（再双击恢复）」开关（默认开启，位于设置 → 常规），与「接管桌面空白处右键菜单【谨慎启用】」彻底解耦；3. 「快速一次性提醒（倒计时）」弹窗全面升级为与设置窗口一致的 Direct2D 主题风格（与到点提醒弹窗保持统一高颜值）。",
+  "notes_en": "1. Eliminated desktop flash/blackout when downloading wallpapers or running NTP speed/sync in Settings by moving them to background worker threads and silently reusing registered NTP tasks when non-elevated; 2. Restored and decoupled the independent \"Double-click empty desktop to hide boxes & restore icons (again to show)\" toggle (enabled by default in Settings → General) from empty-desktop right-click takeover; 3. Upgraded the Quick Countdown Reminder creation window to match the Settings window's Direct2D theme style."
 };

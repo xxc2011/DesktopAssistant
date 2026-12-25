@@ -3,9 +3,26 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
+    version: "v2.4.19",
+    date: "2026-12-25",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.19.exe",
+    titleZh: "壁纸下载/NTP 对时零黑屏异步化 · 独立双击显隐桌面与图标（默认开启） · 新建提醒弹窗全面 Direct2D 主题化",
+    titleEn: "Async Zero-Flash Wallpaper & NTP Actions · Independent Double-Click Desktop Toggle · Direct2D Quick Reminder Dialog",
+    itemsZh: [
+      "零黑屏异步体验：设置中「壁纸下载」、「NTP 测速」与「立即对时」全部改为后台异步执行，不再阻塞主 UI 线程引发 DWM 全屏桌面闪烁黑屏；未提权时对时优先静默触发已注册计划任务。",
+      "独立双击桌面显隐与图标还原：在 设置 → 常规 中恢复并独立「双击桌面空白处隐藏所有格子并还原桌面图标（再双击恢复）」（默认开启），与「接管桌面空白处右键菜单【谨慎启用】」彻底解耦互不干扰。",
+      "全窗口 Direct2D 风格统一：将点击格子闹钟弹出的「快速一次性定时提醒（倒计时）」弹窗也改造为与设置窗口一致的 Direct2D 主题圆角卡片风格。"
+    ],
+    itemsEn: [
+      "Async Zero-Flash Settings: Moved wallpaper batch download, NTP speed probing, and time sync to background threads so the desktop overlay never stalls or flashes; non-elevated time sync silently invokes the registered NTP task when present to avoid UAC screen dimming.",
+      "Independent Double-Click Desktop Toggle: Added a dedicated default-on toggle in Settings → General to double-click empty desktop space to hide all boxes and restore native desktop icons (and double-click again to restore boxes and re-hide icons), independent of right-click takeover.",
+      "Unified Direct2D UI Style: Upgraded the Quick Countdown Reminder creation dialog to the same theme-matched Direct2D card design as Settings and the alarm popup."
+    ]
+  },
+  {
     version: "v2.4.18",
     date: "2026-12-24",
-    latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.18.exe",
     titleZh: "修复一周天气预报 403 空白 · 7 日预报与实况双通道恢复",
     titleEn: "Fixed 7-Day Weather Forecast 403 Blank Issue · Dual-Channel Forecast & Live Weather",

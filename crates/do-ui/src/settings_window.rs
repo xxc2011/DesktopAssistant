@@ -1278,6 +1278,9 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "open_website" => {
             let _ = shell_open("https://xxc666.com", "open", "");
         }
+        "open_github" => {
+            let _ = shell_open("https://github.com/xxc2011/DesktopAssistant/issues", "open", "");
+        }
         "tr_enabled" => {
             st.cfg.translate.enabled = !st.cfg.translate.enabled;
         }
@@ -5330,10 +5333,10 @@ fn draw_tab_data_about(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
         HitControl::Click("open_website".to_string()),
         RectF::new(link_x - 4.0, foot_y + 30.0, 260.0_f32.min(link_w), 24.0),
     ));
-    // Feedback & anti-crawler graphical @ badge
+    // Feedback link -> GitHub Issues (clickable)
     let fb_y = foot_y + 54.0;
-    let fb_prefix = tr("建议和问题反馈：发信到 szpanda", "Feedback & Issues: szpanda");
-    let prefix_w = if do_core::i18n::is_en() { 156.0 } else { 188.0 };
+    let fb_prefix = tr("建议和问题反馈：", "Feedback & Issues: ");
+    let prefix_w = crate::d2d::measure_text(fb_prefix, 11.0, FontWeight::SemiBold, 200.0).0 + 2.0;
     p.draw_text(
         fb_prefix,
         lx + 14.0,
@@ -5347,38 +5350,47 @@ fn draw_tab_data_about(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
         true,
         false,
     );
-    let at_x = lx + 14.0 + prefix_w;
-    p.fill_rounded_rect(at_x, fb_y + 3.0, 14.0, 14.0, 4.0, pal.accent);
+    let gh_url = "https://github.com/xxc2011/DesktopAssistant/issues ↗";
+    let gh_x = lx + 14.0 + prefix_w;
+    let gh_w = crate::d2d::measure_text(gh_url, 11.0, FontWeight::SemiBold, 520.0).0 + 4.0;
     p.draw_text(
-        "@",
-        at_x,
-        fb_y + 2.0,
-        14.0,
-        15.0,
-        9.5,
-        FontWeight::Bold,
-        Rgba::rgb(255, 255, 255),
-        TextAlign::Center,
-        true,
-        false,
-    );
-    let fb_suffix = tr(
-        "outlook.com（如运行有问题请附上导出的诊断信息）",
-        "outlook.com (attach exported diagnostics if reporting an issue)",
-    );
-    p.draw_text(
-        fb_suffix,
-        at_x + 17.0,
+        gh_url,
+        gh_x,
         fb_y,
-        (total_w - 34.0 - prefix_w).max(160.0),
+        gh_w,
         20.0,
         11.0,
-        FontWeight::Normal,
-        pal.text_body,
+        FontWeight::SemiBold,
+        pal.accent,
         TextAlign::Left,
         true,
         false,
     );
+    st.hits.push((
+        HitControl::Click("open_github".to_string()),
+        RectF::new(gh_x - 2.0, fb_y - 1.0, gh_w + 4.0, 22.0),
+    ));
+    let fb_hint = tr(
+        "（如运行有问题请附上导出的诊断信息）",
+        "(attach exported diagnostics if reporting an issue)",
+    );
+    let hint_x = gh_x + gh_w + 4.0;
+    let hint_w = (lx + total_w - 14.0 - hint_x).max(0.0);
+    if hint_w > 60.0 {
+        p.draw_text(
+            fb_hint,
+            hint_x,
+            fb_y,
+            hint_w,
+            20.0,
+            10.8,
+            FontWeight::Normal,
+            pal.text_body,
+            TextAlign::Left,
+            true,
+            false,
+        );
+    }
     p.draw_text(
         tr(
             "本软件基于 GNU GPL-3.0 开源协议发布，任何修改或衍生分发均须保持开源（Licensed under GNU GPL-3.0）。",

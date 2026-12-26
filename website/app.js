@@ -122,7 +122,7 @@ const I18N = {
     "cta.vtLabel": "🛡 公开安全校验与开源透明（GNU GPL-3.0 · GitHub Actions 云端可复现构建）：",
     "cta.vtLink": "查看 GitHub Releases 校验与源码 ↗",
     "cta.vtNote": "说明：程序已启用 Windows Control Flow Guard（CFG）、CET 兼容与合法 PE 校验和，源码已在 GitHub（xxc2011/DesktopAssistant）完全公开。如遇部分杀毒软件对无商业证书的独立 Rust 程序提示启发式风险，可核对上方 SHA-256 或自行从源码编译验证。",
-    "footer.feedbackPrefix": "建议和问题反馈：发信到",
+    "footer.feedbackPrefix": "建议和问题反馈：",
     "footer.feedbackHint": "（如运行有问题请附上导出的诊断信息）",
     "footer.license": "本软件基于 GNU GPL-3.0 开源协议发布，任何修改或衍生分发均须保持开源（Licensed under GNU GPL-3.0）。"
   },

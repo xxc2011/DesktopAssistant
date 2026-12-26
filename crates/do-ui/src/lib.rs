@@ -11,3 +11,4 @@ pub mod recorder_window;
 pub mod screenshot_window;
 pub mod search_window;
 pub mod settings_window;
+pub mod update_window;

@@ -88,6 +88,7 @@ const TIMER_NATIVE_ICONS: usize = 202;
 const TIMER_WALLPAPER_ROLL: usize = 203;
 const TIMER_WEATHER_POLL: usize = 204;
 const TIMER_SHUTDOWN_TICK: usize = 205;
+const TIMER_UPDATE_POLL: usize = 206;
 
 pub struct StartOptions {
     pub reset_layout: bool,
@@ -343,39 +344,14 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         });
     }
 
-    // Startup silent update check (if enabled and interval elapsed, default 7 days)
-    {
-        let (enabled, interval_days, last_ts) = {
-            let g = st.cfg.lock();
-            (g.general.check_update, g.general.update_interval_days.max(1), g.general.last_update_check_ts)
-        };
-        let now_ts = chrono::Utc::now().timestamp();
-        let interval_secs = (interval_days as i64) * 86_400;
-        if enabled && (now_ts - last_ts >= interval_secs) {
-            let cfg_ref = st.cfg.clone();
-            let hwnd_val = host_hwnd.0 as isize;
-            thread::spawn(move || {
-                thread::sleep(std::time::Duration::from_secs(5));
-                if let Ok(opt) = updater::check_update() {
-                    {
-                        let mut g = cfg_ref.lock();
-                        g.general.last_update_check_ts = chrono::Utc::now().timestamp();
-                        let _ = g.save(false);
-                    }
-                    if let Some(info) = opt {
-                        let ptr = Box::into_raw(Box::new((false, Ok::<Option<UpdateInfo>, String>(Some(info)))));
-                        unsafe {
-                            let _ = PostMessageW(
-                                HWND(hwnd_val as *mut _),
-                                WM_CTRL_UPDATE_READY,
-                                WPARAM(0),
-                                LPARAM(ptr as isize),
-                            );
-                        }
-                    }
-                }
-            });
-        }
+    // Startup silent update check (always runs 5s after startup when auto-check is enabled)
+    if st.cfg.lock().general.check_update {
+        let cfg_ref = st.cfg.clone();
+        let hwnd_val = host_hwnd.0 as isize;
+        thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_secs(5));
+            spawn_update_check_worker(cfg_ref, hwnd_val, false);
+        });
     }
 
     // Timers
@@ -387,6 +363,7 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         let _ = SetTimer(host_hwnd, TIMER_WALLPAPER_ROLL, 600_000, None);
         let _ = SetTimer(host_hwnd, TIMER_WEATHER_POLL, 1_800_000, None);
         let _ = SetTimer(host_hwnd, TIMER_SHUTDOWN_TICK, 5_000, None);
+        let _ = SetTimer(host_hwnd, TIMER_UPDATE_POLL, 1_800_000, None);
     }
     do_services::reminders::start_worker(
         Arc::clone(&cfg),
@@ -541,28 +518,16 @@ unsafe extern "system" fn host_wnd_proc(
                 let (manual, res) = *boxed;
                 match res {
                     Ok(Some(info)) => {
-                        let (title, body) = updater::format_prompt(&info);
-                        if dialogs::ask_yes_no(&title, &body) {
-                            if let Some(exe_url) = info.direct_exe_url().map(|s| s.to_string()) {
-                                let fallback_url = info.url.clone();
-                                let hwnd_val = st.host_hwnd.0 as isize;
-                                thread::spawn(move || {
-                                    let res = updater::download_and_spawn_replace(&exe_url)
-                                        .map_err(|e| (e.to_string(), fallback_url));
-                                    let ptr = Box::into_raw(Box::new(res));
-                                    unsafe {
-                                        let _ = PostMessageW(
-                                            HWND(hwnd_val as *mut _),
-                                            WM_CTRL_UPDATE_APPLIED,
-                                            WPARAM(0),
-                                            LPARAM(ptr as isize),
-                                        );
-                                    }
-                                });
-                            } else {
-                                let _ = native::shell_open(&info.url, "open", "");
-                            }
-                        }
+                        let hwnd_val = st.host_hwnd.0 as isize;
+                        let on_restart: Arc<dyn Fn() + Send + Sync> = Arc::new(move || unsafe {
+                            let _ = PostMessageW(
+                                HWND(hwnd_val as *mut _),
+                                WM_CTRL_UPDATE_APPLIED,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        });
+                        do_ui::update_window::open_update_prompt(info, manual, on_restart);
                     }
                     Ok(None) if manual => {
                         let msg = if do_core::i18n::is_en() {
@@ -582,20 +547,22 @@ unsafe extern "system" fn host_wnd_proc(
             return LRESULT(0);
         }
         WM_CTRL_UPDATE_APPLIED => {
-            if lparam.0 != 0 {
-                let boxed = unsafe { Box::from_raw(lparam.0 as *mut Result<(), (String, String)>) };
-                match *boxed {
-                    Ok(()) => unsafe { PostQuitMessage(0) },
-                    Err((err, fallback_url)) => {
-                        let msg = format!(
-                            "{}{}\n\n{}",
-                            tr("自动下载更新失败：", "Auto-update download failed: "),
-                            err,
-                            tr("是否打开官网手动下载？", "Open website to download manually?")
-                        );
-                        if dialogs::ask_yes_no(tr("自动更新", "Auto Update"), &msg) {
-                            let _ = native::shell_open(&fallback_url, "open", "");
-                        }
+            if lparam.0 == 0 {
+                unsafe { PostQuitMessage(0) };
+                return LRESULT(0);
+            }
+            let boxed = unsafe { Box::from_raw(lparam.0 as *mut Result<(), (String, String)>) };
+            match *boxed {
+                Ok(()) => unsafe { PostQuitMessage(0) },
+                Err((err, fallback_url)) => {
+                    let msg = format!(
+                        "{}{}\n\n{}",
+                        tr("自动下载更新失败：", "Auto-update download failed: "),
+                        err,
+                        tr("是否打开官网手动下载？", "Open website to download manually?")
+                    );
+                    if dialogs::ask_yes_no(tr("自动更新", "Auto Update"), &msg) {
+                        let _ = native::shell_open(&fallback_url, "open", "");
                     }
                 }
             }
@@ -722,6 +689,9 @@ unsafe extern "system" fn host_wnd_proc(
                 }
                 TIMER_SHUTDOWN_TICK => {
                     check_scheduled_shutdown(st);
+                }
+                TIMER_UPDATE_POLL => {
+                    maybe_run_scheduled_update_check(st);
                 }
                 _ => {}
             }
@@ -907,16 +877,24 @@ fn restart_monitor(st: &mut ControllerState, cfg: &AppConfig) {
             std::sync::atomic::AtomicBool::new(false);
         let parent_pid = std::process::id();
         thread::spawn(move || {
+            // Brief grace wait so any exiting prior `--sensor-host` releases its instance before `/Run`.
+            thread::sleep(std::time::Duration::from_millis(350));
             if ntp::query_sensor_task() {
                 use std::os::windows::process::CommandExt;
                 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                let ok = std::process::Command::new("schtasks.exe")
-                    .args(["/Run", "/TN", ntp::SENSOR_TASK_NAME])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if ok {
+                let run_task = || {
+                    std::process::Command::new("schtasks.exe")
+                        .args(["/Run", "/TN", ntp::SENSOR_TASK_NAME])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                };
+                if run_task() {
+                    thread::sleep(std::time::Duration::from_millis(2000));
+                    if monitor::sensor_client_try_fresh().is_none() {
+                        let _ = run_task();
+                    }
                     return;
                 }
             }
@@ -1847,23 +1825,58 @@ fn show_tray_menu(st: &mut ControllerState) {
                 let _ = native::shell_open("explorer.exe", "open", &app_info::data_dir().to_string_lossy());
             }
             9018 => {
+                let cfg_ref = st.cfg.clone();
                 let hwnd_val = st.host_hwnd.0 as isize;
                 thread::spawn(move || {
-                    let res = updater::check_update().map_err(|e| e.to_string());
-                    let ptr = Box::into_raw(Box::new((true, res)));
-                    unsafe {
-                        let _ = PostMessageW(
-                            HWND(hwnd_val as *mut _),
-                            WM_CTRL_UPDATE_READY,
-                            WPARAM(0),
-                            LPARAM(ptr as isize),
-                        );
-                    }
+                    spawn_update_check_worker(cfg_ref, hwnd_val, true);
                 });
             }
             9099 => unsafe { PostQuitMessage(0) },
             _ => {}
         }
+    }
+}
+
+fn spawn_update_check_worker(cfg_ref: Arc<Mutex<AppConfig>>, hwnd_val: isize, manual: bool) {
+    let res = updater::check_update().map_err(|e| e.to_string());
+    if res.is_ok() {
+        let mut g = cfg_ref.lock();
+        g.general.last_update_check_ts = chrono::Utc::now().timestamp();
+        let _ = g.save(false);
+    }
+    if manual || matches!(res, Ok(Some(_))) {
+        let ptr = Box::into_raw(Box::new((manual, res)));
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_val as *mut _),
+                WM_CTRL_UPDATE_READY,
+                WPARAM(0),
+                LPARAM(ptr as isize),
+            );
+        }
+    }
+}
+
+fn maybe_run_scheduled_update_check(st: &ControllerState) {
+    let (enabled, interval_days, last_ts) = {
+        let g = st.cfg.lock();
+        (
+            g.general.check_update,
+            g.general.update_interval_days.max(1),
+            g.general.last_update_check_ts,
+        )
+    };
+    if !enabled {
+        return;
+    }
+    let now_ts = chrono::Utc::now().timestamp();
+    let interval_secs = (interval_days as i64) * 86_400;
+    if now_ts - last_ts >= interval_secs {
+        let cfg_ref = st.cfg.clone();
+        let hwnd_val = st.host_hwnd.0 as isize;
+        thread::spawn(move || {
+            spawn_update_check_worker(cfg_ref, hwnd_val, false);
+        });
     }
 }
 
@@ -1892,6 +1905,8 @@ fn shutdown_clean(st: &mut ControllerState) {
         let _ = KillTimer(st.host_hwnd, TIMER_NATIVE_ICONS);
         let _ = KillTimer(st.host_hwnd, TIMER_WALLPAPER_ROLL);
         let _ = KillTimer(st.host_hwnd, TIMER_WEATHER_POLL);
+        let _ = KillTimer(st.host_hwnd, TIMER_SHUTDOWN_TICK);
+        let _ = KillTimer(st.host_hwnd, TIMER_UPDATE_POLL);
         SetWindowLongPtrW(st.host_hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(st.host_hwnd);
     }

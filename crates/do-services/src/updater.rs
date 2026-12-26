@@ -136,10 +136,12 @@ pub fn format_prompt(info: &UpdateInfo) -> (String, String) {
     (title, body)
 }
 
-/// Downloads the `.exe` from `exe_url` into `%TEMP%`, verifies it is a valid PE executable,
-/// and spawns a hidden `.cmd` helper that waits for the current process to exit, overwrites
-/// the running `.exe`, and launches the updated binary.
-pub fn download_and_spawn_replace(exe_url: &str) -> anyhow::Result<()> {
+/// Downloads the `.exe` from `exe_url` into memory while reporting `(downloaded_bytes, total_bytes)`
+/// progress (`total_bytes` may be `0` if `Content-Length` is omitted) and verifies the PE header.
+pub fn download_exe_with_progress(
+    exe_url: &str,
+    mut on_progress: impl FnMut(u64, u64),
+) -> anyhow::Result<Vec<u8>> {
     let agent = crate::net::build_agent(10, 90);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -153,11 +155,46 @@ pub fn download_and_spawn_replace(exe_url: &str) -> anyhow::Result<()> {
         .set("Cache-Control", "no-cache")
         .call()?;
 
-    let mut bytes = Vec::with_capacity(14 * 1024 * 1024);
-    resp.into_reader()
-        .take(100 * 1024 * 1024)
-        .read_to_end(&mut bytes)?;
+    let total_bytes = resp
+        .header("Content-Length")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
 
+    let mut reader = resp.into_reader().take(100 * 1024 * 1024);
+    let cap = if total_bytes > 0 && total_bytes <= 64 * 1024 * 1024 {
+        total_bytes as usize
+    } else {
+        14 * 1024 * 1024
+    };
+    let mut bytes = Vec::with_capacity(cap);
+    let mut buf = [0u8; 65_536];
+    on_progress(0, total_bytes);
+
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        on_progress(bytes.len() as u64, total_bytes);
+    }
+
+    if bytes.len() < 1_000_000 || &bytes[..2] != b"MZ" {
+        anyhow::bail!(
+            "{}",
+            tr(
+                "下载的文件不是有效的 Windows 可执行程序",
+                "Downloaded file is not a valid Windows executable"
+            )
+        );
+    }
+
+    Ok(bytes)
+}
+
+/// Writes verified PE bytes into `%TEMP%` and spawns the pure-Rust `--apply-update`
+/// replacement helper for the running executable.
+pub fn apply_downloaded_update(bytes: &[u8]) -> anyhow::Result<()> {
     if bytes.len() < 1_000_000 || &bytes[..2] != b"MZ" {
         anyhow::bail!(
             "{}",
@@ -170,7 +207,7 @@ pub fn download_and_spawn_replace(exe_url: &str) -> anyhow::Result<()> {
 
     let tmp_dir = std::env::temp_dir();
     let staged_exe: PathBuf = tmp_dir.join("DesktopAssistant_update_new.exe");
-    fs::write(&staged_exe, &bytes)?;
+    fs::write(&staged_exe, bytes)?;
 
     let current_exe = app_info::exe_path();
     let target_exe = canonical_update_target(&current_exe);
@@ -192,6 +229,13 @@ pub fn download_and_spawn_replace(exe_url: &str) -> anyhow::Result<()> {
         .spawn()?;
 
     Ok(())
+}
+
+/// Downloads the `.exe` from `exe_url` into `%TEMP%`, verifies it is a valid PE executable,
+/// and spawns the pure-Rust `--apply-update` helper to replace the running binary and restart.
+pub fn download_and_spawn_replace(exe_url: &str) -> anyhow::Result<()> {
+    let bytes = download_exe_with_progress(exe_url, |_, _| {})?;
+    apply_downloaded_update(&bytes)
 }
 
 /// If the currently running executable has a versioned filename like

@@ -759,7 +759,7 @@ pub fn register_ntp_task_core(hours: i32, data_dir: &Path) -> Result<()> {
     </CalendarTrigger>
   </Triggers>
   <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <MultipleInstancesPolicy>StopExisting</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
@@ -803,7 +803,7 @@ pub fn register_sensor_task_core(data_dir: &Path) -> Result<()> {
     </LogonTrigger>
   </Triggers>
   <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <MultipleInstancesPolicy>StopExisting</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StartWhenAvailable>false</StartWhenAvailable>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>

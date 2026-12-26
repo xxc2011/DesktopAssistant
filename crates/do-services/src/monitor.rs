@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
     DXGI_QUERY_VIDEO_MEMORY_INFO,
@@ -45,12 +45,107 @@ use windows::Win32::System::SystemInformation::{
     GetSystemInfo, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, GetSystemTimes, OpenEventW, ResetEvent, SetEvent, WaitForSingleObject,
-    EVENT_MODIFY_STATE, INFINITE,
+    CreateEventW, CreateMutexW, GetSystemTimes, OpenEventW, OpenMutexW, ReleaseMutex, ResetEvent,
+    SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE, INFINITE, SYNCHRONIZATION_SYNCHRONIZE,
 };
 
 pub const DEFAULT_PIPE_NAME: &str = "DesktopOrganizer.Sensors.v1";
 const SENSOR_STOP_EVENT_NAME: &str = r"Local\DesktopOrganizer.Sensors.Stop";
+const MAIN_ALIVE_MUTEX_NAME: &str = r"Local\DesktopOrganizer.MainAlive";
+
+/// RAII kernel mutex guard held by the main DesktopAssistant process (`1`) for its entire lifetime.
+/// Because Windows marks a held mutex as `WAIT_ABANDONED` the instant the owning process exits,
+/// crashes, or is terminated from Task Manager, `--sensor-host` (`2`) detects this immediately and exits too.
+pub struct MainAliveGuard {
+    handle_raw: isize,
+}
+
+impl Drop for MainAliveGuard {
+    fn drop(&mut self) {
+        if self.handle_raw != 0 {
+            unsafe {
+                let h = windows::Win32::Foundation::HANDLE(self.handle_raw as *mut _);
+                let _ = ReleaseMutex(h);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
+
+pub fn acquire_main_alive_guard() -> Option<MainAliveGuard> {
+    let name = to_wide(MAIN_ALIVE_MUTEX_NAME);
+    unsafe {
+        let sddl = to_wide("D:(A;;GA;;;AU)(A;;GA;;;BA)(A;;GA;;;SY)S:(ML;;NW;;;LW)");
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let has_sd = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .is_ok();
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: if has_sd { sd.0 } else { std::ptr::null_mut() },
+            bInheritHandle: false.into(),
+        };
+        let res = CreateMutexW(
+            if has_sd { Some(&sa) } else { None },
+            false,
+            PCWSTR(name.as_ptr()),
+        );
+        if has_sd {
+            let _ = LocalFree(HLOCAL(sd.0));
+        }
+        let h = res.ok()?;
+        if h.is_invalid() {
+            return None;
+        }
+        let _ = WaitForSingleObject(h, 400);
+        Some(MainAliveGuard {
+            handle_raw: h.0 as isize,
+        })
+    }
+}
+
+/// Watches the main process's kernel guard from `--sensor-host` (`2`) and exits immediately
+/// whenever the main process (`1`) shuts down, updates, or is forcefully closed.
+pub fn spawn_main_alive_watchdog(stop: Arc<AtomicBool>) {
+    thread::Builder::new()
+        .name("SensorMainWatchdog".to_string())
+        .spawn(move || {
+            let name = to_wide(MAIN_ALIVE_MUTEX_NAME);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut h_opt: Option<windows::Win32::Foundation::HANDLE> = None;
+            while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+                unsafe {
+                    if let Ok(h) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) {
+                        if !h.is_invalid() {
+                            h_opt = Some(h);
+                            break;
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_millis(120));
+            }
+            let Some(h) = h_opt else {
+                // Main process is not running at all — do not linger as an orphan background process.
+                stop.store(true, Ordering::SeqCst);
+                std::process::exit(0);
+            };
+            unsafe {
+                let wait_res = WaitForSingleObject(h, INFINITE);
+                if wait_res == WAIT_OBJECT_0 || wait_res == WAIT_ABANDONED {
+                    let _ = ReleaseMutex(h);
+                    let _ = CloseHandle(h);
+                    stop.store(true, Ordering::SeqCst);
+                    std::process::exit(0);
+                }
+                let _ = CloseHandle(h);
+            }
+        })
+        .ok();
+}
 
 /// Signals any running elevated `--sensor-host` process (including one launched via
 /// Scheduled Task) to exit gracefully when the main DesktopAssistant app shuts down.

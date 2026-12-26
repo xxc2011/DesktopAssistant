@@ -12,12 +12,14 @@ window.DA_CHANGELOG = [
     itemsZh: [
       "新增 PixPin 风格「📌 贴图」悬浮窗：截图工具栏「识字」前一键贴图最顶层显示；支持滚轮 10%/Alt 1% 缩放、中键还原 1:1、交互式文本选择 (E)、文档/表格/公式/二维码识别、旋转翻转/灰度反色/亮度调节/不透明度等图像处理、空格标注、鼠标穿透透明控制胶囊、多图拼接 (Alt+D)、贴图分组管理与缩略图漫游 (R)。",
       "新增原生「🎥 录屏」功能（Ctrl+Alt+G 或截图栏按 G）：无需任何外部 ffmpeg 依赖，内置 Media Foundation 硬件 H.264/AAC MP4 与高效率 GIF 编码，支持 WASAPI 系统声音回环 + 麦克风采集、静止帧零成本去重及普通预览 / 快速直存双模式。",
-      "与「设置」风格完全一致的回放剪辑导出窗：支持时间轴拖拽裁剪起点/终点、0.5x~2.0x 倍速、系统音/麦克风混音音量调节、单帧直接贴图与后台异步带进度条导出；「设置 → 截图」同步补齐贴图与录屏热键、默认目录及音频选项。"
+      "与「设置」风格完全一致的回放剪辑导出窗：支持时间轴拖拽裁剪起点/终点、0.5x~2.0x 倍速、系统音/麦克风混音音量调节、单帧直接贴图与后台异步带进度条导出；「设置 → 截图」同步补齐贴图与录屏热键、默认目录及音频选项。",
+      "全新两段式在线自动更新体验：支持启动静默检测与设定天数到期自动复检；检测到新版本时先在屏幕右下角弹出精巧提醒卡片，点击「立即更新」后展开更新详情、杀软误报说明、可点击的 GitHub 开源源码直达链接，并在底部呈现平滑实时下载进度条完成一键替换重启。"
     ],
     itemsEn: [
       "PixPin-Style Floating Pin Windows ('📌 Pin' before OCR): always-on-top floating cards with 10%/1% zoom, interactive OCR text selection (E), Document/Table/Formula/QR recognition, rotate/flip/grayscale/invert/brightness/opacity image processing, inline annotations (Space), click-through mode with floating pill, collage stitch (Alt+D), pin groups, and thumbnail pan mode (R).",
       "Zero-Dependency Native Screen Recorder (Ctrl+Alt+G or 'G' in screenshot toolbar): hardware-accelerated Media Foundation MP4 (H.264/AAC) & fast GIF export, WASAPI system loopback + microphone capture, zero-cost static-frame deduplication, and Normal Preview vs Quick Direct-Save modes.",
-      "Settings-Matched Trim & Export Studio: timeline scrubbing, trim start/end, 0.5x-2.0x speed, system/mic audio mixing sliders, Pin Current Frame, and non-blocking async background export with live progress bar; Settings -> Screenshot updated with Pin & Recording hotkeys and options."
+      "Settings-Matched Trim & Export Studio: timeline scrubbing, trim start/end, 0.5x-2.0x speed, system/mic audio mixing sliders, Pin Current Frame, and non-blocking async background export with live progress bar; Settings -> Screenshot updated with Pin & Recording hotkeys and options.",
+      "New Two-Stage Online Updater UX: runs automatic check on startup plus scheduled interval polling, displays a sleek bottom-right notification toast leading into a rich changelog modal with antivirus false-positive notice, clickable GitHub source link, and a live download progress bar."
     ]
   },
   {

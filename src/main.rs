@@ -133,6 +133,7 @@ fn main() {
                 }
                 monitor::write_sensor_report(&app_info::data_dir());
                 let stop = Arc::new(AtomicBool::new(false));
+                monitor::spawn_main_alive_watchdog(stop.clone());
                 if let Some(ppid) = arg_value(&args, "--parent-pid").and_then(|s| s.parse::<u32>().ok()) {
                     let stop_c = stop.clone();
                     std::thread::spawn(move || {
@@ -144,11 +145,23 @@ fn main() {
                                 let _ = WaitForSingleObject(h, INFINITE);
                                 let _ = CloseHandle(h);
                                 stop_c.store(true, Ordering::SeqCst);
+                                std::process::exit(0);
                             }
                         }
                     });
                 }
                 monitor::run_sensor_host(stop);
+                return;
+            }
+            "--preview-update" => {
+                let cfg = AppConfig::load();
+                do_core::i18n::init_language(&cfg.general.language);
+                let pal = do_core::palette::Palette::for_theme(&cfg.appearance.theme);
+                do_ui::d2d::set_global_palette(pal);
+                do_ui::d2d::set_global_font_scale(cfg.appearance.font_scale as f32);
+                do_ui::d2d::set_global_font_family(&cfg.appearance.font_family);
+                do_ui::d2d::set_global_text_scale(cfg.appearance.text_scale as f32);
+                do_ui::update_window::open_update_preview(true);
                 return;
             }
             "--ntp-sync" => {
@@ -470,6 +483,12 @@ fn main() {
         open_settings: args.iter().any(|a| a == "--settings"),
         settings_page: arg_value(&args, "--settings-page"),
         new_note: args.iter().any(|a| a == "--new-note"),
+    };
+
+    let _main_alive_guard = if !multi_for_test {
+        monitor::acquire_main_alive_guard()
+    } else {
+        None
     };
 
     if !check_system_runtime_deps() {

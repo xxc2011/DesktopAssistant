@@ -846,6 +846,10 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "g_public" => st.cfg.rules.include_public_desktop = !st.cfg.rules.include_public_desktop,
         "g_hidden" => st.cfg.rules.show_hidden = !st.cfg.rules.show_hidden,
         "g_check_update" => st.cfg.general.check_update = !st.cfg.general.check_update,
+        "g_preview_upd" => {
+            crate::d2d::set_global_palette(st.pal);
+            crate::update_window::open_update_preview(false);
+        }
         "g_proxy_mode" => {
             let pt = do_core::native::cursor_pos();
             let cur = st.cfg.proxy.mode.as_str();
@@ -3157,11 +3161,22 @@ fn draw_tab_general(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f
     } else {
         format!("检查频率：每 {} 天一次  ▾", upd_days)
     };
-    let upd_rc = RectF::new(lx, ly, cw.min(280.0), 28.0);
+    let upd_rc = RectF::new(lx, ly, (cw - 116.0).min(268.0).max(160.0), 28.0);
     p.fill_rounded_rect(upd_rc.x, upd_rc.y, upd_rc.w, upd_rc.h, 6.0, pal.panel_sub);
     p.stroke_rounded_rect(upd_rc.x, upd_rc.y, upd_rc.w, upd_rc.h, 6.0, pal.panel_border, 1.0, false);
     p.draw_text(&upd_lbl, upd_rc.x + 10.0, upd_rc.y, upd_rc.w - 20.0, upd_rc.h, 11.5, FontWeight::Normal, pal.text, TextAlign::Left, true, false);
     st.hits.push((HitControl::Click("g_update_days".to_string()), upd_rc));
+    button_rect(
+        p,
+        st,
+        "g_preview_upd",
+        tr("预览更新弹窗", "Preview Update UI"),
+        false,
+        upd_rc.x + upd_rc.w + 8.0,
+        ly,
+        (cw - (upd_rc.w + 8.0)).max(96.0),
+        28.0,
+    );
     ly += 38.0;
 
     // Scheduled Shutdown section

@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(r"F:\deskhelprust")
 EXE_PATH = ROOT / "target" / "release" / "DesktopAssistant.exe"
 WEBSITE_DIR = ROOT / "website"
+LOCAL_DEPLOY_DIR = Path(r"E:\tools\DesktopOrganizer")
 
 CF_ACCOUNT_ID = "9856f0e4a632d06ef1b8e01958396c37"
 CF_R2_BUCKET = "desktopassistant"
@@ -251,21 +252,91 @@ def deploy_pages() -> bool:
     return True
 
 
+def read_exe_version(path: Path) -> str:
+    """Reads ProductVersion / FileVersion string from a Windows PE executable."""
+    if sys.platform != "win32" or not path.exists():
+        return ""
+    try:
+        ps_cmd = (
+            f'$v=(Get-Item "{path}").VersionInfo;'
+            'if ($v.ProductVersion) { $v.ProductVersion.Trim() } '
+            'elseif ($v.FileVersion) { $v.FileVersion.Trim() }'
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        ver = (proc.stdout or "").strip()
+        return re.sub(r"[^0-9A-Za-z._-]", "", ver).lstrip("vV")
+    except Exception:
+        return ""
+
+
+def sync_local_deploy() -> bool:
+    """Copies target/release/DesktopAssistant.exe to E:\\tools\\DesktopOrganizer\\,
+    preserving any existing executable there with its version suffix first."""
+    if not EXE_PATH.exists():
+        print(f"[Local] ERROR: {EXE_PATH} not found.")
+        return False
+
+    LOCAL_DEPLOY_DIR.mkdir(parents=True, exist_ok=True)
+    dest = LOCAL_DEPLOY_DIR / EXE_PATH.name
+    new_hash = sha256_file(EXE_PATH)
+
+    if dest.exists():
+        old_hash = sha256_file(dest)
+        if old_hash == new_hash:
+            print(f"[Local] {dest} is already up to date (SHA256={new_hash[:12]}).")
+            return True
+
+        old_ver = read_exe_version(dest)
+        if not old_ver:
+            mtime = int(dest.stat().st_mtime)
+            old_ver = f"backup_{mtime}"
+        backup_path = LOCAL_DEPLOY_DIR / f"DesktopAssistant_v{old_ver}.exe"
+        if backup_path.exists() and sha256_file(backup_path) != old_hash:
+            idx = 2
+            while True:
+                cand = LOCAL_DEPLOY_DIR / f"DesktopAssistant_v{old_ver}_{idx}.exe"
+                if not cand.exists() or sha256_file(cand) == old_hash:
+                    backup_path = cand
+                    break
+                idx += 1
+
+        import shutil
+        if backup_path.exists():
+            dest.unlink()
+        else:
+            dest.replace(backup_path)
+            print(f"[Local] Preserved previous binary -> {backup_path.name}")
+
+    import shutil
+    shutil.copy2(EXE_PATH, dest)
+    print(f"[Local] Copied {EXE_PATH.name} ({EXE_PATH.stat().st_size:,} bytes) -> {dest}")
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Publish Desktop Assistant release")
     parser.add_argument("--vt", action="store_true", help="Upload DesktopAssistant.exe to VirusTotal")
     parser.add_argument("--r2", action="store_true", help="Upload exes to Cloudflare R2")
     parser.add_argument("--pages", action="store_true", help="Deploy website/ to Cloudflare Pages")
-    parser.add_argument("--all", action="store_true", help="Run R2 + VirusTotal + Pages")
+    parser.add_argument("--local", action="store_true", help="Copy exe to E:\\tools\\DesktopOrganizer with versioned backup")
+    parser.add_argument("--all", action="store_true", help="Run Local + R2 + Pages (without VirusTotal)")
     args = parser.parse_args()
 
+    do_local = args.all or args.local
     do_r2 = args.all or args.r2
-    do_vt = args.all or args.vt
+    do_vt = args.vt
     do_pages = args.all or args.pages
-    if not (do_r2 or do_vt or do_pages):
-        do_r2 = do_vt = do_pages = True
+    if not (do_local or do_r2 or do_vt or do_pages):
+        do_local = do_r2 = do_pages = True
 
     ok = True
+    if do_local:
+        ok = sync_local_deploy() and ok
     if do_r2:
         ok = upload_r2() and ok
     if do_vt:

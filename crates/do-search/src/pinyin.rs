@@ -5,19 +5,27 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Globalization::{LCMapStringEx, LCMAP_SIMPLIFIED_CHINESE};
 
-const PINYIN_BIN: &[u8] = include_bytes!("../../../assets/pinyin.bin");
 const RANGE_START: u32 = 12295; // U+3007 '〇'
 const RANGE_END: u32 = 40941; // U+9FED
 const RANGE_LEN: usize = (RANGE_END - RANGE_START + 1) as usize; // 28647
 
 pub struct PinyinDict {
+    data: &'static [u8],
     syllables: Vec<&'static str>,
     multi_table_offset: usize,
     char_table_offset: usize,
 }
 
 static DICT: Lazy<PinyinDict> = Lazy::new(|| {
-    let data = PINYIN_BIN;
+    let data = do_core::res_pack::load_bytes(do_core::res_pack::ID_PINYIN_BIN);
+    if data.len() < 16 {
+        return PinyinDict {
+            data: &[],
+            syllables: Vec::new(),
+            multi_table_offset: 0,
+            char_table_offset: 0,
+        };
+    }
     let num_syllables = u16::from_le_bytes([data[0], data[1]]) as usize;
     let multi_off = u32::from_le_bytes([data[2], data[3], data[4], data[5]]) as usize;
     let char_off = u32::from_le_bytes([data[6], data[7], data[8], data[9]]) as usize;
@@ -33,6 +41,7 @@ static DICT: Lazy<PinyinDict> = Lazy::new(|| {
     }
 
     PinyinDict {
+        data,
         syllables,
         multi_table_offset: multi_off,
         char_table_offset: char_off,
@@ -64,10 +73,10 @@ impl PinyinDict {
             return 0;
         }
         let off = self.char_table_offset + idx * 2;
-        if off + 2 > PINYIN_BIN.len() {
+        if off + 2 > self.data.len() {
             return 0;
         }
-        let val = u16::from_le_bytes([PINYIN_BIN[off], PINYIN_BIN[off + 1]]);
+        let val = u16::from_le_bytes([self.data[off], self.data[off + 1]]);
         if val == 0xFFFF {
             return 0;
         }
@@ -80,18 +89,18 @@ impl PinyinDict {
         }
         let word_idx = (val - 0x8000) as usize;
         let byte_off = self.multi_table_offset + word_idx * 2;
-        if byte_off + 2 > PINYIN_BIN.len() {
+        if byte_off + 2 > self.data.len() {
             return 0;
         }
-        let cnt = u16::from_le_bytes([PINYIN_BIN[byte_off], PINYIN_BIN[byte_off + 1]]) as usize;
+        let cnt = u16::from_le_bytes([self.data[byte_off], self.data[byte_off + 1]]) as usize;
         let limit = if common_only { cnt.min(2) } else { cnt }.min(8);
         let mut n = 0usize;
         for i in 0..limit {
             let p = byte_off + 2 + i * 2;
-            if p + 2 > PINYIN_BIN.len() {
+            if p + 2 > self.data.len() {
                 break;
             }
-            let si = u16::from_le_bytes([PINYIN_BIN[p], PINYIN_BIN[p + 1]]) as usize;
+            let si = u16::from_le_bytes([self.data[p], self.data[p + 1]]) as usize;
             if let Some(&s) = self.syllables.get(si) {
                 out[n] = s;
                 n += 1;

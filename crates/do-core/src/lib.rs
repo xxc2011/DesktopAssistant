@@ -11,5 +11,6 @@ pub mod native;
 pub mod note_crypto;
 pub mod note_store;
 pub mod palette;
+pub mod res_pack;
 pub mod screenshot;
 pub mod todo_store;

@@ -11,10 +11,6 @@ use std::time::Instant;
 
 use libloading::Library;
 
-const AMD_FAMILY17_BIN: &[u8] = include_bytes!("../assets/pawnio/AMDFamily17.bin");
-const INTEL_MSR_BIN: &[u8] = include_bytes!("../assets/pawnio/IntelMSR.bin");
-const LPC_IO_BIN: &[u8] = include_bytes!("../assets/pawnio/LpcIO.bin");
-
 type Handle = *mut c_void;
 type HResult = i32;
 
@@ -87,6 +83,9 @@ impl PawnIoApi {
     }
 
     fn open_with_blob(&self, blob: &[u8]) -> Option<Handle> {
+        if blob.is_empty() {
+            return None;
+        }
         unsafe {
             let mut h: Handle = std::ptr::null_mut();
             if (self.open)(&mut h) < 0 || h.is_null() {
@@ -210,7 +209,9 @@ impl PawnSensorEngine {
 
         match vendor {
             CpuBackendKind::AmdRyzen => {
-                if let Some(h) = api.open_with_blob(AMD_FAMILY17_BIN) {
+                if let Some(h) = api.open_with_blob(do_core::res_pack::load_bytes(
+                    do_core::res_pack::ID_PAWNIO_AMD_FAMILY17,
+                )) {
                     cpu_handle = h;
                     cpu_kind = CpuBackendKind::AmdRyzen;
                     if let Some(out) = api.exec(h, "ioctl_read_msr", &[0xC001_0299], 1) {
@@ -222,7 +223,9 @@ impl PawnSensorEngine {
                 }
             }
             CpuBackendKind::Intel => {
-                if let Some(h) = api.open_with_blob(INTEL_MSR_BIN) {
+                if let Some(h) = api.open_with_blob(do_core::res_pack::load_bytes(
+                    do_core::res_pack::ID_PAWNIO_INTEL_MSR,
+                )) {
                     cpu_handle = h;
                     cpu_kind = CpuBackendKind::Intel;
                     if let Some(out) = api.exec(h, "ioctl_read_msr", &[0x1A2], 1) {
@@ -246,7 +249,9 @@ impl PawnSensorEngine {
 
         let mut lpc_handle = std::ptr::null_mut();
         let mut superio = None;
-        if let Some(h) = api.open_with_blob(LPC_IO_BIN) {
+        if let Some(h) = api.open_with_blob(do_core::res_pack::load_bytes(
+            do_core::res_pack::ID_PAWNIO_LPC_IO,
+        )) {
             lpc_handle = h;
             superio = Self::probe_superio(&api, h);
         }

@@ -405,6 +405,17 @@ pub fn current_desktop_wallpaper() -> Option<String> {
             }
         }
     }
+    // Fallback: Windows active cached TranscodedWallpaper (always present even if source was moved)
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let tc = Path::new(&appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Themes")
+            .join("TranscodedWallpaper");
+        if tc.is_file() {
+            return Some(tc.to_string_lossy().into_owned());
+        }
+    }
     None
 }
 
@@ -519,8 +530,12 @@ pub fn region_luma(rx: f64, ry: f64, rw: f64, rh: f64) -> f64 {
         None => true,
     };
     if need_reload {
-        match image::open(&path) {
-            Ok(img) => {
+        let decoded = image::ImageReader::open(&path)
+            .ok()
+            .and_then(|r| r.with_guessed_format().ok())
+            .and_then(|r| r.decode().ok());
+        match decoded {
+            Some(img) => {
                 // Downscale once for fast, low-RAM luma sampling
                 let thumb = img.thumbnail(320, 180).to_rgb8();
                 let (w, h) = thumb.dimensions();
@@ -532,7 +547,7 @@ pub fn region_luma(rx: f64, ry: f64, rw: f64, rh: f64) -> f64 {
                     rgb: thumb.into_raw(),
                 });
             }
-            Err(_) => return -1.0,
+            None => return -1.0,
         }
     }
     let Some(ref img) = *cache else {

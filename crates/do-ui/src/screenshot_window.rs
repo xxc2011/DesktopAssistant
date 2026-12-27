@@ -261,16 +261,18 @@ pub fn run_fullscreen_screenshot(cfg: &ScreenshotCfg) -> Option<std::path::PathB
     saved
 }
 
-const SHUTTER_WAV_BYTES: &[u8] = include_bytes!("../../../assets/shutter.wav");
-
 /// Extracts the embedded `shutter.wav` to `<data_dir>/shutter.wav` on startup if missing.
 pub fn ensure_shutter_sound_extracted() {
+    let wav = do_core::res_pack::load_bytes(do_core::res_pack::ID_SHUTTER_WAV);
+    if wav.is_empty() {
+        return;
+    }
     let path = do_core::app_info::data_dir().join("shutter.wav");
     if !path.exists() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&path, SHUTTER_WAV_BYTES);
+        let _ = std::fs::write(&path, wav);
     }
 }
 
@@ -300,12 +302,15 @@ fn play_shutter_sound() {
             }
         }
     }
-    unsafe {
-        let _ = PlaySoundW(
-            SHUTTER_WAV_BYTES.as_ptr(),
-            0,
-            SND_ASYNC | SND_NODEFAULT | SND_MEMORY,
-        );
+    let wav = do_core::res_pack::load_bytes(do_core::res_pack::ID_SHUTTER_WAV);
+    if !wav.is_empty() {
+        unsafe {
+            let _ = PlaySoundW(
+                wav.as_ptr(),
+                0,
+                SND_ASYNC | SND_NODEFAULT | SND_MEMORY,
+            );
+        }
     }
 }
 

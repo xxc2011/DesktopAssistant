@@ -68,22 +68,22 @@ fn parse_dict(raw: &str) -> HashMap<String, &'static str> {
 }
 
 fn en_dict() -> &'static HashMap<String, &'static str> {
-    EN_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/en-US.json")))
+    EN_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_EN_US)))
 }
 
 fn lang_dict(lang: Lang) -> Option<&'static HashMap<String, &'static str>> {
     match lang {
         Lang::ZhCn => None,
-        Lang::ZhTw => Some(ZH_TW_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/zh-TW.json")))),
+        Lang::ZhTw => Some(ZH_TW_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_ZH_TW)))),
         Lang::EnUs => Some(en_dict()),
-        Lang::JaJp => Some(JA_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/ja-JP.json")))),
-        Lang::KoKr => Some(KO_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/ko-KR.json")))),
-        Lang::EsEs => Some(ES_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/es-ES.json")))),
-        Lang::FrFr => Some(FR_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/fr-FR.json")))),
-        Lang::DeDe => Some(DE_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/de-DE.json")))),
-        Lang::PtBr => Some(PT_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/pt-BR.json")))),
-        Lang::RuRu => Some(RU_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/ru-RU.json")))),
-        Lang::ItIt => Some(IT_DICT.get_or_init(|| parse_dict(include_str!("../../../assets/i18n/it-IT.json")))),
+        Lang::JaJp => Some(JA_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_JA_JP)))),
+        Lang::KoKr => Some(KO_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_KO_KR)))),
+        Lang::EsEs => Some(ES_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_ES_ES)))),
+        Lang::FrFr => Some(FR_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_FR_FR)))),
+        Lang::DeDe => Some(DE_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_DE_DE)))),
+        Lang::PtBr => Some(PT_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_PT_BR)))),
+        Lang::RuRu => Some(RU_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_RU_RU)))),
+        Lang::ItIt => Some(IT_DICT.get_or_init(|| parse_dict(crate::res_pack::load_str(crate::res_pack::ID_I18N_IT_IT)))),
     }
 }
 

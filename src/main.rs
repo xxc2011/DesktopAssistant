@@ -108,6 +108,18 @@ fn main() {
                 if let Ok(p) = out {
                     println!("selfcheck: {}", p.display());
                 }
+                match do_core::res_pack::verify_all_embedded() {
+                    Ok((count, bytes)) => {
+                        println!("rsrc_pack: ok ({count} items, {bytes} bytes)");
+                    }
+                    Err(missing) => {
+                        eprintln!("rsrc_pack: MISSING {} resource(s):", missing.len());
+                        for (id, rel_path) in missing {
+                            eprintln!("  - {id} ({rel_path})");
+                        }
+                        std::process::exit(1);
+                    }
+                }
                 return;
             }
             "--screenshot" => {

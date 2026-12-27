@@ -133,9 +133,8 @@ windows.workspace = true
 winresource = "0.1"
 
 [profile.release]
-opt-level = "s"
-lto = "fat"
+opt-level = 2
+lto = "thin"
 codegen-units = 1
 strip = "none"
-debug = "line-tables-only"
 panic = "unwind"

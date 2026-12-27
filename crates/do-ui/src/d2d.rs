@@ -23,6 +23,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat,
@@ -428,6 +429,9 @@ impl LayeredSurface {
                 ..Default::default()
             };
             let rt = d2d_factory().CreateDCRenderTarget(&props)?;
+            // ClearType on a premultiplied-alpha UpdateLayeredWindow target produces broken/hollow
+            // subpixel fringes over transparent areas; Grayscale AA yields crisp solid glyphs.
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let hdc = CreateCompatibleDC(HDC::default());
             let (hbmp, old_obj, bits) = create_dib_into_dc(hdc, w, h)?;
             Ok(Self {

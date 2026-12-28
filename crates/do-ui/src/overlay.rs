@@ -12,7 +12,8 @@ use do_core::i18n::tr;
 use do_core::native::{
     self, open_in_explorer_select, open_properties, pin_above_desktop, read_raw_wheel_delta,
     recycle_delete, register_raw_mouse_wheel, screen_signature, shell_open,
-    show_shell_context_menu, to_wide, virtual_screen_rect, work_area,
+    show_shell_context_menu_with_rename, to_wide, virtual_screen_rect, work_area,
+    ShellMenuOutcome,
 };
 use do_core::note_store;
 use do_core::palette::Palette;
@@ -3494,21 +3495,34 @@ fn show_item_menu(st: &mut OverlayState, bid: &str, item: &DesktopItem, sx: i32,
         }
     };
 
-    match show_shell_context_menu(&sel_paths, sx, sy, &[]) {
+    match show_shell_context_menu_with_rename(&sel_paths, sx, sy, &[], sel_paths.len() == 1) {
+        Ok(ShellMenuOutcome::Rename) => {
+            if let Some(path) = sel_paths.first() {
+                rename_desktop_item(st, bid, path);
+            }
+        }
         Ok(_) => {}
         Err(_) => {
             // Fallback menu if Shell COM fails
-            let fb = vec![
-                MenuEntry::item(3101, "打开"),
-                MenuEntry::item(3102, "打开文件所在位置"),
-                MenuEntry::item(3103, "属性"),
-                MenuEntry::item(3104, "删除到回收站"),
+            let mut fb = vec![
+                MenuEntry::item(3101, tr("打开", "Open")),
+                MenuEntry::item(3102, tr("打开文件所在位置", "Open File Location")),
             ];
+            if sel_paths.len() == 1 {
+                fb.push(MenuEntry::item(3105, tr("重命名…", "Rename…")));
+            }
+            fb.push(MenuEntry::item(3103, tr("属性", "Properties")));
+            fb.push(MenuEntry::item(3104, tr("删除到回收站", "Delete to Recycle Bin")));
             if let Some(c) = show_popup_menu(st.hwnd, sx, sy, &fb) {
                 match c {
                     3101 => { desktop_model::open_desktop_item_path(&item.path); }
                     3102 => { let _ = open_in_explorer_select(&item.path); }
                     3103 => { let _ = open_properties(&item.path); }
+                    3105 => {
+                        if let Some(path) = sel_paths.first() {
+                            rename_desktop_item(st, bid, path);
+                        }
+                    }
                     3104 => {
                         let _ = recycle_delete(&sel_paths);
                         refresh_items_inner(st);
@@ -3519,6 +3533,95 @@ fn show_item_menu(st: &mut OverlayState, bid: &str, item: &DesktopItem, sx: i32,
             }
         }
     }
+}
+
+fn validate_rename_target(new_name: &str) -> Result<(), &'static str> {
+    if new_name.is_empty() {
+        return Err("名称不能为空");
+    }
+    if new_name == "." || new_name == ".." {
+        return Err("名称不能为 . 或 ..");
+    }
+    if new_name.ends_with('.') || new_name.ends_with(' ') {
+        return Err("名称不能以句点或空格结尾");
+    }
+    if new_name
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+    {
+        return Err("名称不能包含 \\ / : * ? \" < > | 等非法字符");
+    }
+    Ok(())
+}
+
+fn rename_desktop_item(st: &mut OverlayState, bid: &str, old_path: &str) {
+    let old_p = std::path::PathBuf::from(old_path);
+    let Some(parent) = old_p.parent() else {
+        dialogs::msg_warn(tr("重命名失败", "Rename Failed"), tr("无法确定父目录。", "Cannot determine parent folder."));
+        return;
+    };
+    let Some(old_name) = old_p.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return;
+    };
+    let is_dir = old_p.is_dir();
+    let label = if is_dir {
+        tr("请输入新的文件夹名称：", "Enter a new folder name:")
+    } else {
+        tr("请输入新的名称（请保留扩展名）：", "Enter a new name (keep extension):")
+    };
+    let Some(raw) = dialogs::prompt_rename_input(tr("重命名", "Rename"), label, &old_name, is_dir) else {
+        return;
+    };
+    let new_name = raw.trim().to_string();
+    if new_name == old_name {
+        return;
+    }
+    if let Err(reason) = validate_rename_target(&new_name) {
+        dialogs::msg_warn(tr("名称无效", "Invalid Name"), reason);
+        return;
+    }
+    let new_p = parent.join(&new_name);
+    let case_only = new_name.eq_ignore_ascii_case(&old_name);
+    if !case_only && new_p.exists() {
+        dialogs::msg_warn(
+            tr("重命名失败", "Rename Failed"),
+            &format!("{}: {}", tr("同名文件或文件夹已存在", "An item with that name already exists"), new_name),
+        );
+        return;
+    }
+    if let Err(e) = std::fs::rename(&old_p, &new_p) {
+        dialogs::msg_warn(
+            tr("重命名失败", "Rename Failed"),
+            &format!("{} ({e})", tr("文件可能正在使用中或没有权限", "File may be in use or access denied")),
+        );
+        return;
+    }
+
+    let new_path_str = new_p.to_string_lossy().into_owned();
+    // Keep custom pin boxes pointing to the renamed item instead of leaving a broken ghost.
+    {
+        let mut cfg = st.cfg.lock();
+        let mut changed = false;
+        for b in cfg.boxes.iter_mut() {
+            if let Some(ref mut pins) = b.pins {
+                for p in pins.iter_mut() {
+                    if p.eq_ignore_ascii_case(old_path) {
+                        *p = new_path_str.clone();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let _ = cfg.save(false);
+        }
+    }
+    if let Some(bs) = st.box_states.get_mut(bid) {
+        bs.selected_paths.retain(|p| !p.eq_ignore_ascii_case(old_path));
+        bs.selected_paths.insert(new_path_str.to_ascii_lowercase());
+    }
+    refresh_items_inner(st);
+    repaint_overlay(st);
 }
 
 fn remove_from_pin_box(st: &mut OverlayState, bid: &str, paths: &[String]) {

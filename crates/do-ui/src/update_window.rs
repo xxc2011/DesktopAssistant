@@ -85,6 +85,7 @@ pub fn open_update_preview(blocking: bool) {
         download_url: "https://dl.xxc666.com/DesktopAssistant.exe".to_string(),
         notes_zh: "贴图悬浮窗：截图「识字」前一键贴图最顶层显示，支持滚轮缩放、鼠标穿透胶囊、OCR 文本划选、文档/表格/公式/二维码识别、旋转翻转/灰度反色/亮度调节、标注与多图拼接、缩略图漫游。\n原生录屏与剪辑导出：Ctrl+Alt+G 或截图栏按 G 即可录屏，免外部 ffmpeg，支持硬件加速 H.264/AAC MP4 与高帧率 GIF、WASAPI 系统声音+麦克风采集，以及与设置同款风格的裁剪倍速混音与异步进度条导出。\n设置 → 截图面板升级：新增贴图与录屏热键、默认目录、默认格式/帧率与系统声/麦克风开关配置。\n全新两段式自动更新体验：支持启动与周期到期自动检测，右下角优雅卡片通知并展示详细更新说明、杀软误报提示、GitHub 源码直达链接与实时下载进度条。".to_string(),
         notes_en: "PixPin-Style Floating Pin Windows: pin screenshots always-on-top before OCR with wheel zoom, click-through overlay pill, OCR text selection, Document/Table/Formula/QR recognition, rotate/flip/grayscale/invert/brightness filters, annotations, collage stitching, and thumbnail mode.\nNative Screen Recorder & Export Studio: press Ctrl+Alt+G or 'G' in screenshot toolbar for zero-dependency hardware-accelerated MP4 (H.264/AAC) & GIF capture, WASAPI system/mic audio, and a Settings-matched trim/speed/audio mixer with async export progress.\nSettings -> Screenshot Upgrade: added Pin & Recording hotkeys, output folder, format/FPS, and audio options.\nNew Two-Stage Online Updater UX: automatic startup & scheduled checks with bottom-right toast, detailed changelog modal with clickable GitHub source link, antivirus notice, and live download progress bar.".to_string(),
+        recent_releases: Vec::new(),
     };
     let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     let run = move || {
@@ -764,27 +765,105 @@ fn paint_detail(st: &mut DetailState) {
     let bullet_x = box_rc.x + in_pad;
     let text_x = bullet_x + 14.0;
     let bullet_text_w = (text_w - 14.0).max(120.0);
-    for item in &st.notes_bullets {
-        let (_, th) = measure_text(item, 12.0, FontWeight::Normal, bullet_text_w);
-        p.fill_ellipse(bullet_x + 3.5, cy + 8.5, 2.5, 2.5, pal.text_body);
-        p.draw_text(
-            item,
-            text_x,
-            cy,
-            bullet_text_w,
-            th + 2.0,
-            12.0,
-            FontWeight::Normal,
-            pal.text_body,
-            TextAlign::Left,
-            false,
-            true,
-        );
-        cy += th + 8.0;
-    }
+    if !st.info.recent_releases.is_empty() {
+        for (ri, rel) in st.info.recent_releases.iter().enumerate() {
+            if ri > 0 {
+                p.draw_line(bullet_x, cy, bullet_x + text_w, cy, pal.divider, 1.0);
+                cy += 10.0;
+            }
+            let ver_hdr = if rel.date.is_empty() {
+                rel.version.clone()
+            } else {
+                format!("{}  ·  {}", rel.version, rel.date)
+            };
+            p.draw_text(
+                &ver_hdr,
+                bullet_x,
+                cy,
+                text_w,
+                20.0,
+                12.5,
+                FontWeight::Bold,
+                pal.accent_text,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            cy += 22.0;
+            let rel_title = if is_en() {
+                if !rel.title_en.is_empty() { &rel.title_en } else { &rel.title_zh }
+            } else if !rel.title_zh.is_empty() {
+                &rel.title_zh
+            } else {
+                &rel.title_en
+            };
+            if !rel_title.trim().is_empty() {
+                let (_, th) = measure_text(rel_title, 11.8, FontWeight::SemiBold, text_w);
+                p.draw_text(
+                    rel_title,
+                    bullet_x,
+                    cy,
+                    text_w,
+                    th + 2.0,
+                    11.8,
+                    FontWeight::SemiBold,
+                    pal.text,
+                    TextAlign::Left,
+                    false,
+                    true,
+                );
+                cy += th + 6.0;
+            }
+            let items = if is_en() {
+                if !rel.items_en.is_empty() { &rel.items_en } else { &rel.items_zh }
+            } else if !rel.items_zh.is_empty() {
+                &rel.items_zh
+            } else {
+                &rel.items_en
+            };
+            for item in items {
+                let (_, th) = measure_text(item, 12.0, FontWeight::Normal, bullet_text_w);
+                p.fill_ellipse(bullet_x + 3.5, cy + 8.5, 2.5, 2.5, pal.text_body);
+                p.draw_text(
+                    item,
+                    text_x,
+                    cy,
+                    bullet_text_w,
+                    th + 2.0,
+                    12.0,
+                    FontWeight::Normal,
+                    pal.text_body,
+                    TextAlign::Left,
+                    false,
+                    true,
+                );
+                cy += th + 6.0;
+            }
+            cy += 6.0;
+        }
+    } else {
+        for item in &st.notes_bullets {
+            let (_, th) = measure_text(item, 12.0, FontWeight::Normal, bullet_text_w);
+            p.fill_ellipse(bullet_x + 3.5, cy + 8.5, 2.5, 2.5, pal.text_body);
+            p.draw_text(
+                item,
+                text_x,
+                cy,
+                bullet_text_w,
+                th + 2.0,
+                12.0,
+                FontWeight::Normal,
+                pal.text_body,
+                TextAlign::Left,
+                false,
+                true,
+            );
+            cy += th + 8.0;
+        }
 
-    if !st.notes_bullets.is_empty() {
-        cy += 4.0;
+        if !st.notes_bullets.is_empty() {
+            cy += 4.0;
+        }
     }
 
     // "说明" section

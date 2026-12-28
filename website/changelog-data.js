@@ -3,9 +3,24 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.26",
+    version: "v2.4.27",
     date: "2026-12-28",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.27.exe",
+    titleZh: "修复所有格子右键重命名不显示/无效 · 在线更新弹窗支持汇总展示最近 3 个新版本更新内容",
+    titleEn: "Fix Box Item Rename Context Menu · Multi-Version Changelog (Up to 3 Releases) in Updater",
+    itemsZh: [
+      "修复所有格子内文件夹、文件、图片无法重命名 / 右键不显示「重命名」的问题：在独立自绘格子菜单中自动检测并补齐「重命名(&M)」，统一拦截并弹出与应用风格一致的重命名对话框；文件默认仅选中主干保留扩展名、文件夹全选、支持仅修改大小写与非法字符/重名校验，并同步更新自定义格子 pins 引用。",
+      "在线更新弹窗新增跨版本更新日志汇总：当用户当前版本落后于最新版本多个版本时，自动从 changelog-data.js 拉取并按从新到旧分节展示最近最多 3 个新版本的标题与更新条目；拉取失败时自动回退显示 version.js 当前版本说明。"
+    ],
+    itemsEn: [
+      "Fixed missing/non-working Rename for folders, files, and images across all boxes and views: detects and inserts a visible 'Rename(&M)' entry in the native context menu, intercepts it to show an in-app rename dialog (stem-only selection for files, case-only rename, invalid-name/collision checks, and automatic pin-box reference updates).",
+      "Multi-version updater changelog: when updating across multiple versions, automatically fetches changelog-data.js and displays up to the 3 most recent releases grouped newest-first inside the scrollable update dialog (falls back cleanly to version.js when unavailable)."
+    ]
+  },
+  {
+    version: "v2.4.26",
+    date: "2026-12-28",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.26.exe",
     titleZh: "前台窗口任务栏图标 & 托盘防丢定位 · 修复便携目录搜索并新增搜索历史 · 静态资源迁入 PE .rsrc",
     titleEn: "Taskbar Icons & Tray Recovery · Portable Search Fix & History · PE .rsrc Resource Migration",

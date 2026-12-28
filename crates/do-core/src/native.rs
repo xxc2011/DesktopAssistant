@@ -70,20 +70,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CallNextHookEx, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, EnumWindows,
     FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
-    GetGUIThreadInfo, GetLayeredWindowAttributes, GetMessageW, GetParent, GetSystemMetrics,
-    GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
-    PostThreadMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TrackPopupMenuEx, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint,
-    ASFW_ANY, GA_ROOT, GUITHREADINFO, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV, HHOOK,
-    HMENU, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MSLLHOOKSTRUCT, SM_CXDOUBLECLK, SM_CXSCREEN,
-    SM_CXVIRTUALSCREEN, SM_CYDOUBLECLK, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_CANCELMODE, WM_DRAWITEM,
-    WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_MEASUREITEM, WM_MENUCHAR, WM_QUIT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetGUIThreadInfo, GetLayeredWindowAttributes, GetMenuItemCount, GetMenuItemID, GetMessageW,
+    GetParent, GetSystemMetrics, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, InsertMenuW, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, PostMessageW, PostThreadMessageW, RegisterClassW,
+    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenuEx,
+    TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, ASFW_ANY, GA_ROOT, GUITHREADINFO,
+    GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_HWNDPREV, HHOOK, HMENU, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MF_BYPOSITION, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MSG, MSLLHOOKSTRUCT, SM_CXDOUBLECLK, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+    SM_CYDOUBLECLK, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_CANCELMODE, WM_DRAWITEM, WM_INITMENUPOPUP,
+    WM_LBUTTONDOWN, WM_MEASUREITEM, WM_MENUCHAR, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub fn to_wide(s: &str) -> Vec<u16> {
@@ -1819,6 +1820,16 @@ pub struct ShellCustomItem {
 const ID_CMD_FIRST: u32 = 0x1000;
 const ID_CMD_LAST: u32 = 0x1FFF;
 pub const ID_CUSTOM_BASE: u32 = 0x4000;
+const ID_RENAME_FALLBACK: u32 = 0x4F00;
+
+/// Result of showing a native Explorer Shell context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellMenuOutcome {
+    Cancelled,
+    Invoked,
+    Custom(u32),
+    Rename,
+}
 
 static ACTIVE_CTX2: AtomicIsize = AtomicIsize::new(0);
 static ACTIVE_CTX3: AtomicIsize = AtomicIsize::new(0);
@@ -1860,8 +1871,26 @@ pub fn show_shell_context_menu(
     screen_y: i32,
     custom_items: &[ShellCustomItem],
 ) -> anyhow::Result<Option<u32>> {
+    match show_shell_context_menu_with_rename(paths, screen_x, screen_y, custom_items, false)? {
+        ShellMenuOutcome::Custom(id) => Ok(Some(id)),
+        _ => Ok(None),
+    }
+}
+
+/// Shows native Explorer Shell Context Menu for `paths`.
+/// When `allow_rename` is true and a single item is selected, ensures a working "Rename"
+/// entry is present and intercepts the `rename` verb so callers can display an in-app
+/// rename dialog (standalone `IContextMenu` hosts without `IShellView` often omit or
+/// silently ignore native `rename`).
+pub fn show_shell_context_menu_with_rename(
+    paths: &[String],
+    screen_x: i32,
+    screen_y: i32,
+    custom_items: &[ShellCustomItem],
+    allow_rename: bool,
+) -> anyhow::Result<ShellMenuOutcome> {
     if paths.is_empty() {
-        return Ok(None);
+        return Ok(ShellMenuOutcome::Cancelled);
     }
     unsafe {
         let _ = OleInitialize(None);
@@ -1924,14 +1953,21 @@ pub fn show_shell_context_menu(
                 return Err(e.into());
             }
         };
-        let custom_clicked =
-            run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, custom_items, Some(paths))?;
+        let outcome = run_shell_context_menu_with_host(
+            host,
+            &ctx,
+            screen_x,
+            screen_y,
+            custom_items,
+            Some(paths),
+            allow_rename && target_paths.len() == 1,
+        )?;
 
         for p in abs_pidls {
             CoTaskMemFree(Some(p as *const _));
         }
 
-        Ok(custom_clicked)
+        Ok(outcome)
     }
 }
 
@@ -1975,7 +2011,7 @@ pub fn show_shell_background_menu(
                 return Err(e.into());
             }
         };
-        let _ = run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, &[], None)?;
+        let _ = run_shell_context_menu_with_host(host, &ctx, screen_x, screen_y, &[], None, false)?;
         Ok(())
     }
 }
@@ -2049,7 +2085,8 @@ unsafe fn run_shell_context_menu_with_host(
     screen_y: i32,
     custom_items: &[ShellCustomItem],
     selected_paths: Option<&[String]>,
-) -> anyhow::Result<Option<u32>> {
+    allow_rename: bool,
+) -> anyhow::Result<ShellMenuOutcome> {
     let hmenu = CreatePopupMenu()?;
     ctx.QueryContextMenu(
         hmenu,
@@ -2058,6 +2095,44 @@ unsafe fn run_shell_context_menu_with_host(
         ID_CMD_LAST,
         CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME,
     )?;
+
+    // Ensure a visible "Rename" menu item when a single item is selected.
+    // On many Win10/Win11 systems without an Explorer IShellView host, `QueryContextMenu`
+    // omits "rename" even when `CMF_CANRENAME` is passed.
+    if allow_rename {
+        let count = GetMenuItemCount(hmenu);
+        let mut has_rename = false;
+        let mut delete_pos: Option<u32> = None;
+        let mut props_pos: Option<u32> = None;
+        for i in 0..count {
+            let id = GetMenuItemID(hmenu, i);
+            if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&id) {
+                let verb = query_menu_verb(ctx, (id - ID_CMD_FIRST) as usize);
+                if verb == "rename" {
+                    has_rename = true;
+                    break;
+                } else if verb == "delete" {
+                    delete_pos = Some(i as u32);
+                } else if verb == "properties" {
+                    props_pos = Some(i as u32);
+                }
+            }
+        }
+        if !has_rename {
+            let insert_pos = delete_pos
+                .map(|p| p + 1)
+                .or(props_pos)
+                .unwrap_or(count.max(0) as u32);
+            let lbl = to_wide(crate::i18n::tr("重命名(&M)", "Rename(&M)"));
+            let _ = InsertMenuW(
+                hmenu,
+                insert_pos,
+                MF_BYPOSITION | MF_STRING,
+                ID_RENAME_FALLBACK as usize,
+                PCWSTR(lbl.as_ptr()),
+            );
+        }
+    }
 
     if !custom_items.is_empty() {
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -2091,44 +2166,51 @@ unsafe fn run_shell_context_menu_with_host(
     ACTIVE_CTX2.store(0, Ordering::SeqCst);
     ACTIVE_CTX3.store(0, Ordering::SeqCst);
 
-    let mut custom_clicked = None;
-    if cmd >= ID_CUSTOM_BASE {
-        custom_clicked = Some(cmd);
+    let mut outcome = ShellMenuOutcome::Cancelled;
+    if cmd == ID_RENAME_FALLBACK {
+        outcome = ShellMenuOutcome::Rename;
+    } else if cmd >= ID_CUSTOM_BASE {
+        outcome = ShellMenuOutcome::Custom(cmd);
     } else if (ID_CMD_FIRST..=ID_CMD_LAST).contains(&cmd) {
         let verb_id = (cmd - ID_CMD_FIRST) as usize;
         let verb = query_menu_verb(ctx, verb_id);
-        let ici = CMINVOKECOMMANDINFO {
-            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-            hwnd: host,
-            lpVerb: windows::core::PCSTR(verb_id as *const u8),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        if let Err(e) = ctx.InvokeCommand(&ici) {
-            diag::error(&format!("ShellContextMenu InvokeCommand 失败 (verb={}): {}", verb, e));
-        }
+        if allow_rename && verb == "rename" {
+            outcome = ShellMenuOutcome::Rename;
+        } else {
+            let ici = CMINVOKECOMMANDINFO {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                hwnd: host,
+                lpVerb: windows::core::PCSTR(verb_id as *const u8),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            if let Err(e) = ctx.InvokeCommand(&ici) {
+                diag::error(&format!("ShellContextMenu InvokeCommand 失败 (verb={}): {}", verb, e));
+            }
+            outcome = ShellMenuOutcome::Invoked;
 
-        // Preserve the live Explorer Shell IDataObject on the clipboard so Explorer,
-        // Directory Opus, and other targets see Preferred DropEffect (1=Copy, 2=Move) and can
-        // report Performed DropEffect without any premature OleFlushClipboard teardown or
-        // OpenClipboard race wiping Shell IDList Array.
-        if verb == "copy" || verb == "cut" {
-            let is_cut = verb == "cut";
-            if let Some(paths) = selected_paths {
-                let (has_hdrop, eff) = read_ole_clipboard_file_state();
-                let needs_repair = if !has_hdrop {
-                    true
-                } else if let Some(v) = eff {
-                    if is_cut {
-                        v != DROPEFFECT_MOVE.0
+            // Preserve the live Explorer Shell IDataObject on the clipboard so Explorer,
+            // Directory Opus, and other targets see Preferred DropEffect (1=Copy, 2=Move) and can
+            // report Performed DropEffect without any premature OleFlushClipboard teardown or
+            // OpenClipboard race wiping Shell IDList Array.
+            if verb == "copy" || verb == "cut" {
+                let is_cut = verb == "cut";
+                if let Some(paths) = selected_paths {
+                    let (has_hdrop, eff) = read_ole_clipboard_file_state();
+                    let needs_repair = if !has_hdrop {
+                        true
+                    } else if let Some(v) = eff {
+                        if is_cut {
+                            v != DROPEFFECT_MOVE.0
+                        } else {
+                            v == DROPEFFECT_MOVE.0
+                        }
                     } else {
-                        v == DROPEFFECT_MOVE.0
+                        false
+                    };
+                    if needs_repair {
+                        let _ = set_clipboard_files(paths, is_cut);
                     }
-                } else {
-                    false
-                };
-                if needs_repair {
-                    let _ = set_clipboard_files(paths, is_cut);
                 }
             }
         }
@@ -2140,7 +2222,7 @@ unsafe fn run_shell_context_menu_with_host(
         let _ = SetForegroundWindow(prev_fg);
     }
 
-    Ok(custom_clicked)
+    Ok(outcome)
 }
 
 unsafe fn append_custom_items(hmenu: HMENU, items: &[ShellCustomItem]) {

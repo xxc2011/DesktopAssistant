@@ -9,6 +9,18 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const UPDATE_MANIFEST_URL: &str = "https://xxc666.com/version.js";
+pub const UPDATE_CHANGELOG_URL: &str = "https://xxc666.com/changelog-data.js";
+pub const MAX_CHANGELOG_VERSIONS: usize = 3;
+
+#[derive(Debug, Clone, Default)]
+pub struct ReleaseEntry {
+    pub version: String,
+    pub date: String,
+    pub title_zh: String,
+    pub title_en: String,
+    pub items_zh: Vec<String>,
+    pub items_en: Vec<String>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateInfo {
@@ -21,6 +33,9 @@ pub struct UpdateInfo {
     pub notes_zh: String,
     #[serde(default)]
     pub notes_en: String,
+    /// Up to `MAX_CHANGELOG_VERSIONS` recent releases newer than the running version.
+    #[serde(skip)]
+    pub recent_releases: Vec<ReleaseEntry>,
 }
 
 impl UpdateInfo {
@@ -77,6 +92,193 @@ fn extract_json_object(raw: &str) -> &str {
     }
 }
 
+fn extract_js_string(s: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let ch = s[i..].chars().next()?;
+        if ch == '\\' {
+            i += 1;
+            let esc = s.get(i..)?.chars().next()?;
+            match esc {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            }
+            i += esc.len_utf8();
+        } else if ch == '"' {
+            return Some((out, i + 1));
+        } else {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
+fn find_js_key_value_start(block: &str, key: &str) -> Option<usize> {
+    let mut i = 0;
+    let bytes = block.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            if let Some((_, next)) = extract_js_string(block, i) {
+                i = next;
+                continue;
+            }
+            break;
+        }
+        if block[i..].starts_with(key) {
+            let prev_ok = i == 0
+                || !block[..i]
+                    .chars()
+                    .last()
+                    .map(|c| c.is_ascii_alphanumeric() || c == '_')
+                    .unwrap_or(false);
+            let mut j = i + key.len();
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if prev_ok && bytes.get(j) == Some(&b':') {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                return Some(j);
+            }
+        }
+        i += block[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    None
+}
+
+fn extract_js_string_field(block: &str, key: &str) -> String {
+    let Some(pos) = find_js_key_value_start(block, key) else {
+        return String::new();
+    };
+    extract_js_string(block, pos).map(|(v, _)| v).unwrap_or_default()
+}
+
+fn extract_js_string_array_field(block: &str, key: &str) -> Vec<String> {
+    let Some(mut i) = find_js_key_value_start(block, key) else {
+        return Vec::new();
+    };
+    let bytes = block.as_bytes();
+    if bytes.get(i) != Some(&b'[') {
+        return Vec::new();
+    }
+    i += 1;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b']') {
+            break;
+        }
+        if bytes.get(i) == Some(&b'"') {
+            if let Some((val, next)) = extract_js_string(block, i) {
+                let t = val.trim();
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+                i = next;
+                continue;
+            }
+        }
+        i += block[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    out
+}
+
+/// Parses `window.DA_CHANGELOG` from `changelog-data.js` and returns up to `max_count`
+/// releases where `local_ver < entry.version <= remote_ver`, ordered newest first.
+pub fn parse_recent_releases(
+    js_raw: &str,
+    local_ver: &str,
+    remote_ver: &str,
+    max_count: usize,
+) -> Vec<ReleaseEntry> {
+    let Some(arr_pos) = js_raw
+        .find("DA_CHANGELOG")
+        .and_then(|p| js_raw[p..].find('[').map(|o| p + o))
+    else {
+        return Vec::new();
+    };
+    let slice = &js_raw[arr_pos..];
+    let bytes = slice.as_bytes();
+    let mut i = 1usize;
+    let mut entries = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i] != b'{' && bytes[i] != b']' {
+            if bytes[i] == b'"' {
+                if let Some((_, next)) = extract_js_string(slice, i) {
+                    i = next;
+                    continue;
+                }
+            }
+            i += slice[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        }
+        if bytes.get(i) != Some(&b'{') {
+            break;
+        }
+        let obj_start = i;
+        let mut depth = 0i32;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => {
+                    if let Some((_, next)) = extract_js_string(slice, i) {
+                        i = next;
+                        continue;
+                    }
+                }
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += slice[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        }
+        let block = &slice[obj_start..i];
+        let version = extract_js_string_field(block, "version");
+        if version.is_empty() {
+            continue;
+        }
+        if is_newer(&version, local_ver) && !is_newer(&version, remote_ver) {
+            entries.push(ReleaseEntry {
+                version,
+                date: extract_js_string_field(block, "date"),
+                title_zh: extract_js_string_field(block, "titleZh"),
+                title_en: extract_js_string_field(block, "titleEn"),
+                items_zh: extract_js_string_array_field(block, "itemsZh"),
+                items_en: extract_js_string_array_field(block, "itemsEn"),
+            });
+        }
+    }
+    entries.sort_by(|a, b| {
+        if is_newer(&a.version, &b.version) {
+            std::cmp::Ordering::Less
+        } else if is_newer(&b.version, &a.version) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    entries.truncate(max_count);
+    entries
+}
+
 pub fn check_update() -> anyhow::Result<Option<UpdateInfo>> {
     let agent = crate::net::build_agent(5, 8);
     let ts = std::time::SystemTime::now()
@@ -90,8 +292,24 @@ pub fn check_update() -> anyhow::Result<Option<UpdateInfo>> {
         .set("Cache-Control", "no-cache")
         .call()?;
     let body = resp.into_string()?;
-    let info: UpdateInfo = serde_json::from_str(extract_json_object(&body))?;
+    let mut info: UpdateInfo = serde_json::from_str(extract_json_object(&body))?;
     if is_newer(&info.version, app_info::VERSION) {
+        let cl_url = format!("{UPDATE_CHANGELOG_URL}?t={ts}");
+        if let Ok(cl_resp) = crate::net::build_agent(4, 6)
+            .get(&cl_url)
+            .set("User-Agent", &format!("DesktopAssistant/{}", app_info::VERSION))
+            .set("Cache-Control", "no-cache")
+            .call()
+        {
+            if let Ok(cl_body) = cl_resp.into_string() {
+                info.recent_releases = parse_recent_releases(
+                    &cl_body,
+                    app_info::VERSION,
+                    &info.version,
+                    MAX_CHANGELOG_VERSIONS,
+                );
+            }
+        }
         Ok(Some(info))
     } else {
         Ok(None)
@@ -339,6 +557,31 @@ mod tests {
         let info: UpdateInfo = serde_json::from_str(extract_json_object(js)).unwrap();
         assert_eq!(info.version, "2.3.4");
         assert_eq!(info.direct_exe_url(), Some("https://dl.xxc666.com/DesktopAssistant.exe"));
+    }
+
+    #[test]
+    fn parse_recent_releases_filters_and_limits_to_three() {
+        let js = r#"
+window.DA_CHANGELOG = [
+  { version: "v2.4.27", date: "2026-12-28", titleZh: "新版27", titleEn: "New 27", itemsZh: ["修复重命名", "多版本日志"], itemsEn: ["Rename fix"] },
+  { version: "v2.4.26", date: "2026-12-28", titleZh: "新版26", titleEn: "New 26", itemsZh: ["任务栏图标"], itemsEn: ["Taskbar icon"] },
+  { version: "v2.4.25", date: "2026-12-25", titleZh: "新版25", titleEn: "New 25", itemsZh: ["贴图与录屏"], itemsEn: ["Pin & Rec"] },
+  { version: "v2.4.24", date: "2026-12-25", titleZh: "新版24", titleEn: "New 24", itemsZh: ["剪切兼容"], itemsEn: ["Cut fix"] },
+  { version: "v2.4.23", date: "2026-12-25", titleZh: "新版23", titleEn: "New 23", itemsZh: ["图片预览"], itemsEn: ["Preview"] },
+];
+"#;
+        // Gap of 4 versions -> returns only the newest 3 (27, 26, 25)
+        let r3 = parse_recent_releases(js, "2.4.23", "2.4.27", MAX_CHANGELOG_VERSIONS);
+        assert_eq!(
+            r3.iter().map(|e| e.version.as_str()).collect::<Vec<_>>(),
+            vec!["v2.4.27", "v2.4.26", "v2.4.25"]
+        );
+        assert_eq!(r3[0].items_zh, vec!["修复重命名", "多版本日志"]);
+
+        // Gap of 1 version -> returns only 1 (27)
+        let r1 = parse_recent_releases(js, "2.4.26", "2.4.27", MAX_CHANGELOG_VERSIONS);
+        assert_eq!(r1.len(), 1);
+        assert_eq!(r1[0].version, "v2.4.27");
     }
 
     #[test]

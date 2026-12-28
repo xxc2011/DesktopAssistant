@@ -616,6 +616,22 @@ fn prompt_layout(
 }
 
 pub fn prompt_input(title: &str, label: &str, initial: &str, password: bool) -> Option<String> {
+    prompt_input_inner(title, label, initial, password, false)
+}
+
+/// Like `prompt_input`, but pre-selects only the filename stem (excluding the final
+/// extension dot and suffix) so renaming files matches Windows Explorer UX.
+pub fn prompt_rename_input(title: &str, label: &str, initial: &str, is_dir: bool) -> Option<String> {
+    prompt_input_inner(title, label, initial, false, !is_dir)
+}
+
+fn prompt_input_inner(
+    title: &str,
+    label: &str,
+    initial: &str,
+    password: bool,
+    select_stem: bool,
+) -> Option<String> {
     use crate::d2d::{effective_scale, global_palette, HwndSurface};
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -746,8 +762,21 @@ pub fn prompt_input(title: &str, label: &str, initial: &str, password: bool) -> 
             SendMessageW(h_edit, 0x1501, WPARAM(1), LPARAM(cue.as_ptr() as isize));
         }
         if !initial.is_empty() {
-            // EM_SETSEL = 0x00B1
-            SendMessageW(h_edit, 0x00B1, WPARAM(0), LPARAM(-1));
+            // EM_SETSEL = 0x00B1 (select stem only for files with an extension, like Explorer)
+            let sel_end: isize = if select_stem {
+                if let Some(dot_pos) = initial.rfind('.') {
+                    if dot_pos > 0 {
+                        initial[..dot_pos].encode_utf16().count() as isize
+                    } else {
+                        -1
+                    }
+                } else {
+                    -1
+                }
+            } else {
+                -1
+            };
+            SendMessageW(h_edit, 0x00B1, WPARAM(0), LPARAM(sel_end));
         }
         st.edit = h_edit;
 

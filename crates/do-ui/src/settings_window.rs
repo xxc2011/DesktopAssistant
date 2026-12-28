@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, HMENU,
     IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_TIMER,
-    WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_USER, WNDCLASSW, WS_EX_APPWINDOW, WS_POPUP,
 };
 
 const WM_WINKEY_CAPTURED: u32 = WM_USER + 77;
@@ -304,9 +304,9 @@ pub fn show_settings_window(
         let st_ptr = &mut *st as *mut SettingsState;
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_APPWINDOW,
             PCWSTR(cls.as_ptr()),
-            PCWSTR::null(),
+            PCWSTR(to_wide(tr("桌面助手 - 设置", "Desktop Assistant - Settings")).as_ptr()),
             WS_POPUP,
             x,
             y,
@@ -318,6 +318,7 @@ pub fn show_settings_window(
             None,
         )
         .ok()?;
+        crate::menu::apply_window_app_icon(hwnd);
         st.hwnd = hwnd;
         st.surface = HwndSurface::new(hwnd, w as u32, h as u32).ok();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);

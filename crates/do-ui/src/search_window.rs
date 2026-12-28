@@ -46,7 +46,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETFONT,
     WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSW, WNDPROC,
-    WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 /// Single source of truth for the search box outer frame and inner native EDIT rect (DIPs).
@@ -313,7 +313,52 @@ struct SearchState {
     splitter_rect: RectF,
     preview_rect: RectF,
     list_rect: RectF,
+    history: Vec<String>,
+    history_rects: Vec<(usize, RectF)>,
     on_save_limit: Option<Arc<dyn Fn(i32) + Send + Sync>>,
+}
+
+const MAX_SEARCH_HISTORY: usize = 20;
+
+fn search_history_path() -> PathBuf {
+    do_core::app_info::data_dir().join("search_history.json")
+}
+
+fn load_search_history() -> Vec<String> {
+    let path = search_history_path();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(MAX_SEARCH_HISTORY)
+        .collect()
+}
+
+fn save_search_history(items: &[String]) {
+    let path = search_history_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(items) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn record_search_history(st: &mut SearchState, query: &str) {
+    let q = query.trim();
+    if q.is_empty() {
+        return;
+    }
+    st.history.retain(|x| !x.eq_ignore_ascii_case(q));
+    st.history.insert(0, q.to_string());
+    if st.history.len() > MAX_SEARCH_HISTORY {
+        st.history.truncate(MAX_SEARCH_HISTORY);
+    }
+    save_search_history(&st.history);
 }
 
 impl SearchWindow {
@@ -404,13 +449,15 @@ impl SearchWindow {
                 splitter_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
                 preview_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
                 list_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+                history: load_search_history(),
+                history_rects: Vec::new(),
                 on_save_limit: Some(on_save_limit),
             });
 
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST | WS_EX_APPWINDOW,
                 PCWSTR(cls.as_ptr()),
-                PCWSTR::null(),
+                PCWSTR(to_wide(tr("桌面助手 - 文件搜索", "Desktop Assistant - Search")).as_ptr()),
                 WS_POPUP,
                 x,
                 y,
@@ -421,6 +468,7 @@ impl SearchWindow {
                 hinst,
                 None,
             )?;
+            crate::menu::apply_window_app_icon(hwnd);
 
             state.hwnd = hwnd;
             let live_sc = crate::d2d::effective_scale(hwnd);
@@ -468,8 +516,16 @@ impl SearchWindow {
     }
 
     pub fn update_theme_and_cfg(&mut self, cfg: &AppConfig, pal: Palette) {
+        let cat_changed = self.state.cfg.search.portable_app_dirs != cfg.search.portable_app_dirs
+            || self.state.cfg.search.app_aliases != cfg.search.app_aliases;
         self.state.cfg = cfg.clone();
         self.state.pal = pal;
+        if cat_changed {
+            self.state.catalog = Arc::new(AppAndSettingsCatalog::build(
+                &cfg.search.portable_app_dirs,
+                &cfg.search.app_aliases,
+            ));
+        }
         sync_search_dpi_and_edit(&mut self.state, false);
         unsafe {
             let _ = DeleteObject(self.state.edit_brush);
@@ -725,6 +781,8 @@ unsafe extern "system" fn search_wnd_proc(
                 }
                 0x0D => {
                     // Enter / Ctrl+Enter
+                    let cur_q = dialogs::get_edit_text(st.edit_hwnd);
+                    record_search_history(st, &cur_q);
                     if ctrl {
                         reveal_selected(st);
                     } else {
@@ -912,6 +970,29 @@ unsafe extern "system" fn search_wnd_proc(
             let sc = crate::d2d::effective_scale(hwnd);
             let x = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
             let y = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+            // Right-click on a search history chip to remove or clear
+            for (hidx, rc) in st.history_rects.clone() {
+                if rc.contains(x, y) {
+                    let pt = do_core::native::cursor_pos();
+                    let entries = vec![
+                        MenuEntry::item(1, tr("删除此条历史", "Remove from History")),
+                        MenuEntry::item(2, tr("清空全部历史", "Clear All History")),
+                    ];
+                    st.suppress_auto_hide = true;
+                    let picked = show_popup_menu(hwnd, pt.x, pt.y, &entries);
+                    if picked == Some(1) && hidx < st.history.len() {
+                        st.history.remove(hidx);
+                        save_search_history(&st.history);
+                    } else if picked == Some(2) {
+                        st.history.clear();
+                        save_search_history(&st.history);
+                    }
+                    st.shown_at = Instant::now();
+                    st.suppress_auto_hide = false;
+                    let _ = InvalidateRect(hwnd, None, false);
+                    return LRESULT(0);
+                }
+            }
             for (idx, rc) in st.row_rects.clone() {
                 if rc.contains(x, y) {
                     st.selected_idx = idx;
@@ -1177,6 +1258,22 @@ fn handle_click(st: &mut SearchState, cmd: &str) {
             st.pdf_page += 1;
             request_preview_for_selected(st);
         }
+        "hist_clear" => {
+            st.history.clear();
+            save_search_history(&st.history);
+        }
+        other if other.starts_with("hist_") => {
+            if let Ok(idx) = other[5..].parse::<usize>() {
+                if let Some(q) = st.history.get(idx).cloned() {
+                    dialogs::set_edit_text(st.edit_hwnd, &q);
+                    record_search_history(st, &q);
+                    trigger_search(st);
+                    unsafe {
+                        let _ = SetFocus(st.edit_hwnd);
+                    }
+                }
+            }
+        }
         other if other.starts_with("qf_") => {
             if let Ok(idx) = other[3..].parse::<usize>() {
                 if let Some(raw) = st.cfg.search.quick_filters.get(idx).cloned() {
@@ -1237,6 +1334,8 @@ fn ensure_selected_visible(st: &mut SearchState) {
 }
 
 fn open_selected(st: &mut SearchState) {
+    let cur_q = dialogs::get_edit_text(st.edit_hwnd);
+    record_search_history(st, &cur_q);
     let Some(row) = st.rows.get(st.selected_idx).cloned() else {
         return;
     };
@@ -1256,6 +1355,8 @@ fn open_selected(st: &mut SearchState) {
 }
 
 fn reveal_selected(st: &mut SearchState) {
+    let cur_q = dialogs::get_edit_text(st.edit_hwnd);
+    record_search_history(st, &cur_q);
     if let Some(DisplayRow::File(f)) = st.rows.get(st.selected_idx) {
         let _ = open_in_explorer_select(&f.full_path);
     }
@@ -1500,6 +1601,7 @@ fn paint_search(st: &mut SearchState) {
 
     st.click_rects.clear();
     st.row_rects.clear();
+    st.history_rects.clear();
 
     // Outer frame border
     p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 8.0, pal.panel_border, 1.5, false);
@@ -1727,6 +1829,84 @@ fn paint_search(st: &mut SearchState) {
             fx += bw + 6.0;
         }
         body_top += 38.0;
+    }
+
+    // Recent Search History bar (shown automatically when input box is empty)
+    let cur_query_trim = dialogs::get_edit_text(st.edit_hwnd).trim().to_string();
+    if cur_query_trim.is_empty() && !st.history.is_empty() {
+        let bar_h = 30.0;
+        p.fill_rounded_rect(14.0, body_top, w - 28.0, bar_h, 6.0, pal.panel_sub.with_alpha(200));
+        let lbl = tr("最近搜索:", "Recent:");
+        p.draw_text(
+            lbl,
+            22.0,
+            body_top,
+            66.0,
+            bar_h,
+            11.0,
+            FontWeight::SemiBold,
+            pal.text_sub,
+            TextAlign::Left,
+            true,
+            false,
+        );
+        let clear_w = 48.0;
+        let clear_rc = RectF::new(w - 20.0 - clear_w, body_top + 4.0, clear_w, 22.0);
+        p.fill_rounded_rect(clear_rc.x, clear_rc.y, clear_rc.w, clear_rc.h, 5.0, pal.panel_bg);
+        p.stroke_rounded_rect(clear_rc.x, clear_rc.y, clear_rc.w, clear_rc.h, 5.0, pal.panel_border, 1.0, false);
+        p.draw_text(
+            tr("清空", "Clear"),
+            clear_rc.x,
+            clear_rc.y,
+            clear_rc.w,
+            clear_rc.h,
+            10.5,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Center,
+            true,
+            false,
+        );
+        st.click_rects.push(("hist_clear".to_string(), clear_rc));
+
+        let mut hx = 86.0;
+        let max_hx = clear_rc.x - 8.0;
+        for (idx, item) in st.history.iter().take(10).enumerate() {
+            let disp = if item.chars().count() > 16 {
+                format!("{}…", item.chars().take(15).collect::<String>())
+            } else {
+                item.clone()
+            };
+            let bw = (disp
+                .chars()
+                .map(|c| if c.is_ascii() { 7.0 } else { 11.5 })
+                .sum::<f32>()
+                + 16.0)
+                .min(180.0);
+            if hx + bw > max_hx {
+                break;
+            }
+            let rc = RectF::new(hx, body_top + 4.0, bw, 22.0);
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 11.0, pal.panel_bg);
+            p.stroke_rounded_rect(rc.x, rc.y, rc.w, rc.h, 11.0, pal.panel_border, 1.0, false);
+            p.draw_text(
+                &disp,
+                rc.x + 6.0,
+                rc.y,
+                rc.w - 12.0,
+                rc.h,
+                10.8,
+                FontWeight::Normal,
+                pal.text,
+                TextAlign::Center,
+                true,
+                false,
+            );
+            st.click_rects.push((format!("hist_{}", idx), rc));
+            st.history_rects.push((idx, rc));
+            hx += bw + 6.0;
+        }
+        body_top += bar_h + 6.0;
     }
 
     let status_h = 28.0;

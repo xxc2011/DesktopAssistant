@@ -92,6 +92,61 @@ fn matches_exclude_path(full_lower: &str, name_lower: &str, ex_lower: &str) -> b
     }
 }
 
+fn collect_explicit_roots(cfg: &SearchCfg) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for raw_dir in cfg
+        .extra_dirs
+        .iter()
+        .chain(cfg.portable_app_dirs.iter())
+        .chain(cfg.index_dirs.iter())
+    {
+        let cleaned = expand_env_vars(raw_dir.trim().trim_matches('"'));
+        let cleaned = cleaned.trim().trim_end_matches(['\\', '/']);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let norm_lo = cleaned.replace('/', "\\").to_ascii_lowercase();
+        if seen.insert(norm_lo.clone()) {
+            out.push(norm_lo);
+        }
+    }
+    out
+}
+
+fn is_user_excluded_with_roots(
+    sub_lo: &str,
+    name_lo: &str,
+    excl_dirs: &[String],
+    explicit_roots: &[String],
+) -> bool {
+    if excl_dirs.is_empty() {
+        return false;
+    }
+    let enclosing_len = explicit_roots
+        .iter()
+        .filter(|er| {
+            sub_lo == er.as_str()
+                || (sub_lo.len() > er.len()
+                    && sub_lo.starts_with(er.as_str())
+                    && sub_lo.as_bytes()[er.len()] == b'\\')
+        })
+        .map(|er| er.len())
+        .max();
+    excl_dirs.iter().any(|ex| {
+        let ex_clean = ex.trim_end_matches('\\');
+        if ex_clean.is_empty() {
+            return false;
+        }
+        if let Some(er_len) = enclosing_len {
+            if (ex_clean.contains('\\') || ex_clean.contains(':')) && ex_clean.len() <= er_len {
+                return false;
+            }
+        }
+        matches_exclude_path(sub_lo, name_lo, ex)
+    })
+}
+
 fn system_noise_prefixes() -> &'static Vec<String> {
     static PREFIXES: Lazy<Vec<String>> = Lazy::new(|| {
         let mut out = Vec::new();
@@ -1172,6 +1227,7 @@ impl FastSearchEngine {
             .map(|d| expand_env_vars(d).to_ascii_lowercase())
             .filter(|d| !d.is_empty())
             .collect();
+        let explicit_roots = collect_explicit_roots(&cfg);
 
         // Phase 1: unique NameChunks coarse bitmap (if terms present)
         let mut all_bits: Vec<u64> = Vec::new();
@@ -1449,10 +1505,7 @@ impl FastSearchEngine {
             let (full_path, dir_path) = snap.build_full_path(idx);
             if !excl_dirs.is_empty() {
                 let lower_full = full_path.to_ascii_lowercase();
-                if excl_dirs
-                    .iter()
-                    .any(|ex| matches_exclude_path(&lower_full, "", ex))
-                {
+                if is_user_excluded_with_roots(&lower_full, "", &excl_dirs, &explicit_roots) {
                     continue;
                 }
             }
@@ -2192,6 +2245,7 @@ struct IndexBuilder {
     live_count: usize,
     max_live_items: usize,
     visited_roots: HashSet<String>,
+    explicit_roots: Vec<String>,
     excl_dirs: Vec<String>,
 }
 
@@ -2212,8 +2266,13 @@ impl IndexBuilder {
             live_count: 0,
             max_live_items: max_live_items.clamp(200_000, 10_000_000),
             visited_roots: HashSet::new(),
+            explicit_roots: Vec::new(),
             excl_dirs,
         }
+    }
+
+    fn is_user_excluded(&self, sub_lo: &str, name_lo: &str) -> bool {
+        is_user_excluded_with_roots(sub_lo, name_lo, &self.excl_dirs, &self.explicit_roots)
     }
 
     fn intern_name(&mut self, name: &str, is_dir: bool) -> (u32, bool) {
@@ -2311,18 +2370,31 @@ impl IndexBuilder {
     }
 
     fn scan_root(&mut self, root: &Path) {
+        self.scan_root_inner(root, false);
+    }
+
+    fn scan_root_explicit(&mut self, root: &Path) {
+        self.scan_root_inner(root, true);
+    }
+
+    fn scan_root_inner(&mut self, root: &Path, explicit_user_root: bool) {
         let norm = root.to_string_lossy().replace('/', "\\");
         let norm = norm.trim_end_matches('\\').to_string();
         if norm.is_empty() || !self.visited_roots.insert(norm.to_ascii_lowercase()) {
             return;
         }
-        // If the user explicitly excluded this drive/root, do not touch the disk at all.
         let norm_lo = norm.to_ascii_lowercase();
-        if self.excl_dirs.iter().any(|ex| {
-            let ex_clean = ex.trim_end_matches('\\');
-            !ex_clean.is_empty() && (norm_lo == ex_clean || norm_lo.starts_with(&format!("{ex_clean}\\")))
-        }) {
-            return;
+        if explicit_user_root {
+            self.explicit_roots.push(norm_lo.clone());
+        } else {
+            // If the user explicitly excluded this drive/root, skip it during automatic
+            // drive scanning — but honor explicit `extra_dirs` / `portable_app_dirs` / `index_dirs`.
+            if self.excl_dirs.iter().any(|ex| {
+                let ex_clean = ex.trim_end_matches('\\');
+                !ex_clean.is_empty() && (norm_lo == ex_clean || norm_lo.starts_with(&format!("{ex_clean}\\")))
+            }) {
+                return;
+            }
         }
         // Fast path: for whole NTFS volumes (e.g. "D:", "E:", "C:"), try sequential
         // FSCTL_ENUM_USN_DATA MFT enumeration (Everything-style: ~2-4s on 4TB HDD with
@@ -2496,11 +2568,7 @@ impl IndexBuilder {
                     let lo = e.name.to_ascii_lowercase();
                     let sub_path = format!(r"{}\{}", dir_path, e.name);
                     let sub_lo = sub_path.to_ascii_lowercase();
-                    let user_excl = !self.excl_dirs.is_empty()
-                        && self
-                            .excl_dirs
-                            .iter()
-                            .any(|ex| matches_exclude_path(&sub_lo, &lo, ex));
+                    let user_excl = self.is_user_excluded(&sub_lo, &lo);
                     if (e.is_sys && e.name.starts_with('$'))
                         || DEFAULT_EXCLUDED_DIR_NAMES.contains(&lo.as_str())
                         || user_excl
@@ -2578,14 +2646,8 @@ impl IndexBuilder {
                         let bad_reparse = is_reparse
                             && (fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT
                                 || fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
-                        let user_excl = if !self.excl_dirs.is_empty() {
-                            let sub_lo = format!(r"{}\{}", dir, name).to_ascii_lowercase();
-                            self.excl_dirs
-                                .iter()
-                                .any(|ex| matches_exclude_path(&sub_lo, &lo, ex))
-                        } else {
-                            false
-                        };
+                        let sub_lo = format!(r"{}\{}", dir, name).to_ascii_lowercase();
+                        let user_excl = self.is_user_excluded(&sub_lo, &lo);
                         bad_reparse
                             || (is_sys && name.starts_with('$'))
                             || DEFAULT_EXCLUDED_DIR_NAMES.contains(&lo.as_str())
@@ -2650,6 +2712,25 @@ fn filetime_to_unix_sec(lo: u32, hi: u32) -> u32 {
     }
 }
 
+/// Computes a deterministic signature of all `SearchCfg` fields that affect
+/// which files/directories enter the index. Used to trigger re-indexing when
+/// the user updates extra dirs, portable dirs, drive selection, or exclusions.
+pub fn index_config_signature(cfg: &SearchCfg) -> String {
+    format!(
+        "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}",
+        cfg.index_drives,
+        cfg.custom_drives,
+        cfg.include_removable,
+        cfg.selected_drives,
+        cfg.index_dirs,
+        cfg.extra_dirs,
+        cfg.portable_app_dirs,
+        cfg.exclude_dirs,
+        cfg.skip_exts,
+        cfg.max_index_items
+    )
+}
+
 fn scan_all(cfg: &SearchCfg, version: u64) -> Snapshot {
     let excl_dirs: Vec<String> = cfg
         .exclude_dirs
@@ -2683,10 +2764,9 @@ fn scan_all(cfg: &SearchCfg, version: u64) -> Snapshot {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let p = PathBuf::from(&profile);
         let p_drive = profile.chars().take(2).collect::<String>();
-        let drive_ok = allowed_drives.is_empty()
-            || allowed_drives
-                .iter()
-                .any(|d| d.letter.eq_ignore_ascii_case(&p_drive));
+        let drive_ok = allowed_drives
+            .iter()
+            .any(|d| d.letter.eq_ignore_ascii_case(&p_drive));
         if drive_ok {
             for sub in ["Desktop", "Documents", "Pictures", "Downloads"] {
                 let d = p.join(sub);
@@ -2697,11 +2777,27 @@ fn scan_all(cfg: &SearchCfg, version: u64) -> Snapshot {
         }
     }
 
-    // Extra dirs
-    for ed in &cfg.extra_dirs {
-        let p = PathBuf::from(expand_env_vars(ed.trim()));
+    // Extra dirs, portable app dirs, and explicit index dirs (always scanned even if
+    // whole-drive indexing is disabled or restricted to specific drives).
+    let mut seen_custom: HashSet<String> = HashSet::new();
+    for raw_dir in cfg
+        .extra_dirs
+        .iter()
+        .chain(cfg.portable_app_dirs.iter())
+        .chain(cfg.index_dirs.iter())
+    {
+        let cleaned = expand_env_vars(raw_dir.trim().trim_matches('"'));
+        let cleaned = cleaned.trim().trim_end_matches(['\\', '/']);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let key = cleaned.replace('/', "\\").to_ascii_lowercase();
+        if !seen_custom.insert(key) {
+            continue;
+        }
+        let p = PathBuf::from(cleaned);
         if p.is_dir() {
-            builder.scan_root(&p);
+            builder.scan_root_explicit(&p);
         }
     }
 
@@ -2981,6 +3077,39 @@ mod tests {
         // 4. `.git` remains hard-excluded
         let h_git = q("HEAD");
         assert!(h_git.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn portable_app_dirs_are_indexed_even_when_drives_disabled() {
+        let tmp = std::env::temp_dir().join(format!("do_portable_idx_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let pdir = tmp.join("PortableTools").join("DesktopOrganizer");
+        fs::create_dir_all(&pdir).unwrap();
+        let self_exe = pdir.join("DesktopAssistant.exe");
+        fs::write(&self_exe, b"MZ").unwrap();
+
+        let cfg = SearchCfg {
+            index_drives: false,
+            portable_app_dirs: vec![format!("\"{}\"", tmp.join("PortableTools").display())],
+            ..Default::default()
+        };
+        let snap = scan_all(&cfg, 1);
+        let eng = FastSearchEngine::new();
+        eng.update_config(cfg);
+        *eng.snap.write() = Arc::new(snap);
+
+        let hits = eng.search_files(&SearchQueryOptions {
+            query: "DesktopAssistant".to_string(),
+            limit: 10,
+            ..Default::default()
+        });
+        assert!(
+            hits.iter().any(|h| h.full_path.eq_ignore_ascii_case(&self_exe.to_string_lossy())),
+            "expected portable DesktopAssistant.exe in search hits, got {:?}",
+            hits
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

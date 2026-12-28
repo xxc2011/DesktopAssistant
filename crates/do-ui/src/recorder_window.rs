@@ -27,8 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, GWLP_USERDATA, HMENU, IDC_ARROW, IDC_CROSS, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_MINIMIZE, SW_SHOW, SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const TIMER_REC_TICK: usize = 71;
@@ -1252,9 +1252,9 @@ fn show_playback_preview_window(clip: Arc<RecordedClip>, cfg: &ScreenshotCfg, in
         });
         let raw = Box::into_raw(state);
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_APPWINDOW,
             PCWSTR(cls.as_ptr()),
-            PCWSTR::null(),
+            PCWSTR(to_wide(tr("桌面助手 - 录屏导出", "Desktop Assistant - Recording Export")).as_ptr()),
             WS_POPUP,
             wx,
             wy,
@@ -1268,6 +1268,7 @@ fn show_playback_preview_window(clip: Arc<RecordedClip>, cfg: &ScreenshotCfg, in
             let _ = Box::from_raw(raw);
             return;
         };
+        crate::menu::apply_window_app_icon(hwnd);
         let st = &mut *raw;
         st.hwnd = hwnd;
         st.surf = HwndSurface::new(hwnd, win_w as u32, win_h as u32).ok();

@@ -9,7 +9,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.4.25"
+version = "2.4.26"
 edition = "2021"
 authors = ["Desktop Assistant"]
 license = "GPL-3.0-or-later"
@@ -133,8 +133,9 @@ windows.workspace = true
 winresource = "0.1"
 
 [profile.release]
-opt-level = 2
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "none"
+debug = "line-tables-only"
 panic = "unwind"

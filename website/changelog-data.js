@@ -3,9 +3,30 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
+    version: "v2.4.26",
+    date: "2026-12-28",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.26.exe",
+    titleZh: "前台窗口任务栏图标 & 托盘防丢定位 · 修复便携目录搜索并新增搜索历史 · 静态资源迁入 PE .rsrc",
+    titleEn: "Taskbar Icons & Tray Recovery · Portable Search Fix & History · PE .rsrc Resource Migration",
+    itemsZh: [
+      "独立前台窗口任务栏图标与托盘增强：设置、文件搜索、电脑清理大师、检查更新与录屏导出等主要前台窗口切换为标准任务栏窗口并绑定 app.ico 图标；监听 TaskbarCreated 广播在资源管理器重启后自动重建托盘图标；托盘菜单新增「打开程序所在目录」一键打开并选中 DesktopAssistant.exe。",
+      "修复便携软件目录搜不到（含搜索自身）的问题：scan_all() 正式纳入 portable_app_dirs 与 index_dirs 显式扫描并支持环境变量与引号清理；修复父目录排除规则误拦截显式指定目录及子目录的问题；保存设置后自动重建搜索索引与「应用与设置」目录。",
+      "新增持久化文件搜索历史：自动记录最近 20 条搜索词至 search_history.json；输入框为空时列表顶部自动显示「最近搜索」胶囊条，支持点击立即重搜、右键删除单条或一键清空全部历史。",
+      "静态资源迁入标准 Windows PE .rsrc (RT_RCDATA)：移除全部 15 处 include_bytes! / include_str!，改由 Win32 FindResourceW 零拷贝加载，大幅降低 .rdata 体积与香农熵，同时维持约 10.7 MB 体积优化便携单文件。",
+      "细节修复：优化壁纸 TranscodedWallpaper 回退与 Direct2D 文本灰度抗锯齿渲染。"
+    ],
+    itemsEn: [
+      "Taskbar Icons & Tray Enhancements: Settings, Search, PC Cleaner, Updater, and Recording Export now appear on the taskbar with app.ico; listens for TaskbarCreated to auto-restore lost tray icons; added 'Open Program Folder' to the tray menu.",
+      "Fixed Portable Directory Search: scan_all() now scans portable_app_dirs and index_dirs with env-var expansion and quote stripping; explicit user directories now override parent-directory exclusion rules; saving Settings automatically refreshes the search index and app catalog.",
+      "Persistent Search History: records up to 20 recent queries in search_history.json and displays a compact 'Recent' chip bar when the input box is empty (click to re-search, right-click to remove single entry, or Clear All).",
+      "Windows PE .rsrc (RT_RCDATA) Migration: replaced all 15 include_bytes! / include_str! macros with zero-copy Win32 resource loading, significantly reducing .rdata size and entropy while keeping the compact ~10.7 MB single-file build.",
+      "Polish: improved TranscodedWallpaper fallback and Direct2D grayscale text rendering."
+    ]
+  },
+  {
     version: "v2.4.25",
     date: "2026-12-25",
-    latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.25.exe",
     titleZh: "重磅新增「贴图」悬浮窗与原生硬件加速「录屏」剪辑导出套件",
     titleEn: "New PixPin-Style Floating Pin Windows & Native Hardware-Accelerated Screen Recorder",

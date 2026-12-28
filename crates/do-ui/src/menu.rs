@@ -13,11 +13,26 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetForegroundWindow, GetMenuItemCount, InsertMenuItemW, LoadIconW, PostMessageW,
-    RegisterClassW, SetForegroundWindow, TrackPopupMenuEx, HMENU, IDI_APPLICATION, MENUITEMINFOW,
-    MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MFS_ENABLED, MIIM_BITMAP, MIIM_ID,
-    MIIM_STATE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassW, SendMessageW, SetForegroundWindow, TrackPopupMenuEx, HMENU, ICON_BIG,
+    ICON_SMALL, IDI_APPLICATION, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MFS_ENABLED, MIIM_BITMAP, MIIM_ID, MIIM_STATE, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WM_APP, WM_NULL, WM_SETICON, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+/// Sets the executable's embedded app icon (`app.ico`, resource ID 1) as both
+/// large (taskbar / Alt+Tab) and small (titlebar / switcher) icons on `hwnd`.
+pub fn apply_window_app_icon(hwnd: HWND) {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let icon = LoadIconW(hinst, PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default();
+        if !icon.is_invalid() {
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(icon.0 as isize));
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(icon.0 as isize));
+        }
+    }
+}
 
 pub const WM_TRAY_ICON: u32 = WM_APP + 101;
 const TRAY_UID: u32 = 1;
@@ -259,6 +274,11 @@ impl TrayIcon {
         } else {
             self.remove();
         }
+    }
+
+    pub fn readd(&mut self, tooltip: &str) {
+        self.remove();
+        self.add(tooltip);
     }
 
     fn add(&mut self, tooltip: &str) {

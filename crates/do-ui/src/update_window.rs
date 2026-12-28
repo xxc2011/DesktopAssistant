@@ -19,7 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, GWLP_USERDATA, HMENU, IDC_ARROW, IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT,
-    WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 const GITHUB_REPO_URL: &str = "https://github.com/xxc2011/DesktopAssistant";
@@ -556,9 +557,9 @@ fn show_detail_and_download_dialog(
         });
         let raw = Box::into_raw(state);
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_EX_APPWINDOW | WS_EX_TOPMOST,
             PCWSTR(cls.as_ptr()),
-            PCWSTR::null(),
+            PCWSTR(to_wide(tr("桌面助手 - 检查更新", "Desktop Assistant - Update")).as_ptr()),
             WS_POPUP,
             wx,
             wy,
@@ -572,6 +573,7 @@ fn show_detail_and_download_dialog(
             let _ = Box::from_raw(raw);
             return;
         };
+        crate::menu::apply_window_app_icon(hwnd);
         let st = &mut *raw;
         st.hwnd = hwnd;
         st.surf = HwndSurface::new(hwnd, w as u32, h as u32).ok();

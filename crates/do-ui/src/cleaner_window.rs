@@ -288,6 +288,7 @@ fn run_cleaner_window_thread(pal: Palette) {
         ) else {
             return;
         };
+        crate::menu::apply_window_app_icon(hwnd);
 
         CLEANER_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
         CLEANER_LAUNCHING.store(false, Ordering::SeqCst);

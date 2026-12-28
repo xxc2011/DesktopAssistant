@@ -163,9 +163,10 @@ impl AppAndSettingsCatalog {
             scan_start_menu(&dir, 0, &mut items, &mut seen_names, &alias_map);
         }
 
-        // 3. Portable dirs .exe (depth <= 2)
+        // 3. Portable dirs .exe (depth <= 3)
         for pdir in portable_dirs {
-            let p = Path::new(pdir.trim());
+            let cleaned = expand_env_vars_simple(pdir.trim().trim_matches('"'));
+            let p = Path::new(cleaned.trim_end_matches(['\\', '/']));
             if p.is_dir() {
                 scan_portable_exes(p, 0, &mut items, &mut seen_names, &alias_map);
             }
@@ -321,6 +322,33 @@ fn scan_start_menu(
     }
 }
 
+fn expand_env_vars_simple(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%') {
+            let key = &after[..end];
+            if !key.is_empty() {
+                if let Ok(val) = std::env::var(key) {
+                    out.push_str(&val);
+                } else {
+                    out.push('%');
+                    out.push_str(key);
+                    out.push('%');
+                }
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        out.push('%');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn scan_portable_exes(
     dir: &Path,
     depth: usize,
@@ -328,7 +356,7 @@ fn scan_portable_exes(
     seen: &mut std::collections::HashSet<String>,
     alias_map: &HashMap<String, Vec<String>>,
 ) {
-    if depth > 2 {
+    if depth > 3 {
         return;
     }
     let Ok(rd) = fs::read_dir(dir) else { return };

@@ -43,9 +43,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
-    SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, HMENU, MSG, WM_APP, WM_CLOSE,
-    WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, HMENU,
+    MSG, WM_APP, WM_CLOSE, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 const WM_CTRL_ACTION: u32 = WM_APP + 300;
@@ -116,6 +116,8 @@ struct ControllerState {
     blackout_wnd: Option<BlackoutWindow>,
     last_full_shot: Option<std::time::Instant>,
     shutdown_warn_open: Arc<std::sync::atomic::AtomicBool>,
+    taskbar_created_msg: u32,
+    last_search_index_sig: String,
 }
 
 pub fn run_app(opts: StartOptions) -> Result<()> {
@@ -253,6 +255,10 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
     let watch_dirs = collect_watch_dirs(&cfg.lock());
     fw.sync(&watch_dirs);
 
+    let taskbar_created_msg =
+        unsafe { RegisterWindowMessageW(PCWSTR(to_wide("TaskbarCreated").as_ptr())) };
+    let initial_search_sig = do_search::engine::index_config_signature(&cfg.lock().search);
+
     let mut st = Box::new(ControllerState {
         host_hwnd,
         cfg: cfg.clone(),
@@ -272,6 +278,8 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         blackout_wnd: None,
         last_full_shot: None,
         shutdown_warn_open: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        taskbar_created_msg,
+        last_search_index_sig: initial_search_sig,
     });
 
     // Sync global proxy early before any startup network calls (weather / wallpaper / update)
@@ -707,7 +715,18 @@ unsafe extern "system" fn host_wnd_proc(
             }
             return LRESULT(0);
         }
-        _ => {}
+        _ => {
+            if msg != 0 && msg == st.taskbar_created_msg {
+                let (show, tip) = (
+                    st.cfg.lock().general.show_tray_icon,
+                    format!("{} {}", app_info::display_name(), app_info::VERSION),
+                );
+                if show {
+                    st.tray.readd(&tip);
+                }
+                return LRESULT(0);
+            }
+        }
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
@@ -727,6 +746,15 @@ fn apply_runtime_settings(st: &mut ControllerState) {
     st.overlay.sync_dpi();
     st.overlay.set_palette(pal);
     st.search.update_theme_and_cfg(&cfg, pal);
+
+    let next_search_sig = do_search::engine::index_config_signature(&cfg.search);
+    if next_search_sig != st.last_search_index_sig {
+        st.last_search_index_sig = next_search_sig;
+        FastSearchEngine::instance().update_config(cfg.search.clone());
+        if cfg.search.enabled {
+            FastSearchEngine::instance().rebuild_async();
+        }
+    }
 
     let tip = format!("{} {}", app_info::display_name(), app_info::VERSION);
     st.tray.set_visible(cfg.general.show_tray_icon, &tip);
@@ -1706,6 +1734,7 @@ fn show_tray_menu(st: &mut ControllerState) {
         MenuEntry::item(9015, tr("设置…", "Settings…")),
         MenuEntry::item(9016, tr("导出诊断信息…", "Export Diagnostics…")),
         MenuEntry::item(9017, tr("打开配置文件夹", "Open Config Folder")),
+        MenuEntry::item(9031, tr("打开程序所在目录", "Open Program Folder")),
         MenuEntry::item(9018, tr("检查更新…", "Check for Updates…")),
         MenuEntry::sep(),
         MenuEntry::item(9099, tr("退出", "Exit")),
@@ -1823,6 +1852,9 @@ fn show_tray_menu(st: &mut ControllerState) {
             }
             9017 => {
                 let _ = native::shell_open("explorer.exe", "open", &app_info::data_dir().to_string_lossy());
+            }
+            9031 => {
+                let _ = native::open_in_explorer_select(&app_info::exe_path().to_string_lossy());
             }
             9018 => {
                 let cfg_ref = st.cfg.clone();

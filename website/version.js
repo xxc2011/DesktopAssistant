@@ -1,7 +1,7 @@
 window.__DA_VERSION__ = {
-  "version": "2.4.27",
+  "version": "2.4.28",
   "url": "https://dl.xxc666.com/DesktopAssistant.exe",
-  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.27",
-  "notes_zh": "修复所有格子内文件/文件夹/图片无法重命名：自动检测并补齐右键「重命名(&M)」菜单项，拦截重命名命令弹出统一风格对话框（文件自动只选中主干保留扩展名、支持仅改大小写与合法性校验，并同步更新自定义格子引用）。\n在线更新支持多版本汇总显示：用户版本落后于最新版多个版本时，自动从官网更新日志拉取最近最多 3 个新版本的完整更新说明分节展示（离线或失败时自动回退至当前版本说明）。",
-  "notes_en": "Fixed Missing/Non-Working Rename in All Boxes: ensures a visible 'Rename(&M)' entry in the context menu for folders, files, and images across all boxes and views, opening a consistent rename dialog (selects filename stem only, validates names, allows case-only rename, and updates pin-box references).\nMulti-Version Changelog in Updater: when upgrading across multiple releases, the update dialog automatically fetches and displays up to the 3 most recent new versions grouped by release (falls back cleanly to version.js if offline)."
+  "download_url": "https://dl.xxc666.com/DesktopAssistant.exe?v=2.4.28",
+  "notes_zh": "重命名底层升级为 COM IFileOperation::RenameItem：支持公共桌面等受保护目录自动弹出 UAC 提权、接入 Windows 资源管理器 Ctrl+Z 撤销栈与 SHChangeNotify 通知，并在误改文件扩展名时弹窗确认。\n右键菜单可靠性升级：切换为 CMINVOKECOMMANDINFOEX（传递点击坐标与 Unicode/异步标志），并延迟 15 秒安全回收宿主窗口，消除异步 Shell 弹窗闪烁或失效。\n跨目录多选批量右键菜单：自定义格子跨目录/盘符多选时改为弹出完整批量操作菜单（全部打开 / 复制全部路径 / 移出格子 / 删除到回收站），不再静默遗漏。\n剪切文件半透明视觉反馈：在平铺、图片预览与详细信息三种视图中实时淡化已剪切文件的图标、缩略图与文字（基于剪贴板序列号缓存，零额外开销）。",
+  "notes_en": "COM IFileOperation::RenameItem Upgrade: supports automatic UAC elevation for protected folders (e.g. Public Desktop), Windows Explorer Ctrl+Z undo stack, SHChangeNotify broadcasts, and extension-change confirmation prompts.\nContext Menu Reliability: upgraded to CMINVOKECOMMANDINFOEX with ptInvoke/Unicode/async flags and deferred UI-thread host cleanup (15s) to prevent async Shell dialogs from flickering or losing their parent HWND.\nCross-Folder Multi-Select Menu: right-clicking items selected across different folders in custom boxes now shows a full batch menu (Open All, Copy All Paths, Remove from Box, Delete to Recycle Bin) instead of silently acting on only the first item.\nCut-File Visual Feedback: dims cut items' icons, thumbnails, and labels across Tiles, Image Preview, and Details views in real time using clipboard sequence caching."
 };

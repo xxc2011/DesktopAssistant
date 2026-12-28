@@ -26,13 +26,13 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, OPEN_EXISTING, WIN32_FIND_DATAW,
 };
 use windows::Win32::System::Com::{
-    CoInitializeEx, CoTaskMemFree, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC,
-    IEnumSTATDATA, COINIT_APARTMENTTHREADED, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
-    TYMED_HGLOBAL,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IAdviseSink, IDataObject, IDataObject_Impl,
+    IEnumFORMATETC, IEnumSTATDATA, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, DATADIR_GET,
+    DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
 use windows::Win32::System::Ole::{
@@ -59,12 +59,14 @@ use windows::Win32::UI::Input::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    IContextMenu, IContextMenu2, IContextMenu3, IShellFolder, SHBindToParent, SHFileOperationW,
-    SHCreateStdEnumFmtEtc, SHGetDesktopFolder, SHGetKnownFolderIDList, SHGetKnownFolderPath,
+    FileOperation, IContextMenu, IContextMenu2, IContextMenu3, IFileOperation, IShellFolder,
+    IShellItem, SHBindToParent, SHChangeNotify, SHCreateItemFromParsingName, SHCreateStdEnumFmtEtc,
+    SHFileOperationW, SHGetDesktopFolder, SHGetKnownFolderIDList, SHGetKnownFolderPath,
     SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW, ShellExecuteW, CMF_CANRENAME,
-    CMF_EXPLORE, CMF_NORMAL, CMINVOKECOMMANDINFO, DROPFILES, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FO_DELETE, GCS_VERBA, GCS_VERBW, KF_FLAG_DEFAULT, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST,
-    SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
+    CMF_EXPLORE, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFOEX, DROPFILES,
+    FOFX_ADDUNDORECORD, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FO_DELETE,
+    GCS_VERBA, GCS_VERBW, KF_FLAG_DEFAULT, SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST,
+    SHCNE_RENAMEITEM, SHCNF_PATHW, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CallNextHookEx, CreatePopupMenu,
@@ -1877,6 +1879,71 @@ pub fn show_shell_context_menu(
     }
 }
 
+pub fn are_paths_in_same_parent(paths: &[String]) -> bool {
+    if paths.len() <= 1 {
+        return true;
+    }
+    let first_parent = Path::new(&paths[0])
+        .parent()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase());
+    paths.iter().all(|p| {
+        Path::new(p)
+            .parent()
+            .map(|pp| pp.to_string_lossy().to_ascii_lowercase())
+            == first_parent
+    })
+}
+
+/// Renames a file or folder via Windows COM `IFileOperation::RenameItem` so it
+/// integrates with UAC elevation prompts (e.g. `C:\Users\Public\Desktop`),
+/// Windows Explorer's Undo stack (`Ctrl+Z`), and `SHChangeNotify`.
+/// Returns `Ok(true)` on rename, `Ok(false)` if cancelled/aborted by the user,
+/// or `Err(reason)` on failure.
+pub fn shell_rename_item(old_path: &str, new_name: &str) -> Result<bool, String> {
+    let old_p = Path::new(old_path);
+    let new_p = old_p.parent().map(|parent| parent.join(new_name));
+    unsafe {
+        let _ = OleInitialize(None);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("无法创建 IFileOperation: {e}"))?;
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD)
+            .map_err(|e| format!("SetOperationFlags 失败: {e}"))?;
+        let old_w = to_wide(old_path);
+        let new_w = to_wide(new_name);
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(old_w.as_ptr()), None)
+            .map_err(|e| format!("SHCreateItemFromParsingName 失败: {e}"))?;
+        op.RenameItem(&item, PCWSTR(new_w.as_ptr()), None)
+            .map_err(|e| format!("RenameItem 失败: {e}"))?;
+        match op.PerformOperations() {
+            Ok(()) => {
+                let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false);
+                if aborted {
+                    return Ok(false);
+                }
+                if let Some(ref np) = new_p {
+                    let np_w = to_wide(&np.to_string_lossy());
+                    SHChangeNotify(
+                        SHCNE_RENAMEITEM,
+                        SHCNF_PATHW,
+                        Some(old_w.as_ptr() as *const _),
+                        Some(np_w.as_ptr() as *const _),
+                    );
+                }
+                Ok(true)
+            }
+            Err(e) => {
+                // HRESULT_FROM_WIN32(ERROR_CANCELLED) = 0x800704C7
+                if e.code().0 as u32 == 0x8007_04C7 {
+                    Ok(false)
+                } else {
+                    Err(e.to_string())
+                }
+            }
+        }
+    }
+}
+
 /// Shows native Explorer Shell Context Menu for `paths`.
 /// When `allow_rename` is true and a single item is selected, ensures a working "Rename"
 /// entry is present and intercepts the `rename` verb so callers can display an in-app
@@ -1897,15 +1964,7 @@ pub fn show_shell_context_menu_with_rename(
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
 
         // Group check: all paths share parent directory?
-        let first_parent = Path::new(&paths[0])
-            .parent()
-            .map(|p| p.to_string_lossy().to_ascii_lowercase());
-        let same_parent = paths.iter().all(|p| {
-            Path::new(p)
-                .parent()
-                .map(|pp| pp.to_string_lossy().to_ascii_lowercase())
-                == first_parent
-        });
+        let same_parent = are_paths_in_same_parent(paths);
         let target_paths: &[String] = if same_parent { paths } else { &paths[..1] };
 
         let mut abs_pidls: Vec<*mut ITEMIDLIST> = Vec::new();
@@ -2016,7 +2075,30 @@ pub fn show_shell_background_menu(
     }
 }
 
+thread_local! {
+    /// Holds recently used shell menu host windows on the owning UI thread so async
+    /// `IContextMenu::InvokeCommand` dialogs (e.g. Properties, archive tools, cloud extensions)
+    /// do not immediately lose their parent HWND. Expired hosts are destroyed safely on the
+    /// same UI thread when the next menu opens.
+    static DEFERRED_SHELL_HOSTS: std::cell::RefCell<Vec<(Instant, isize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 unsafe fn create_shell_menu_host() -> anyhow::Result<HWND> {
+    DEFERRED_SHELL_HOSTS.with(|q| {
+        let mut list = q.borrow_mut();
+        list.retain(|(created, raw)| {
+            if created.elapsed() >= Duration::from_secs(15) {
+                if *raw != 0 {
+                    let _ = DestroyWindow(HWND(*raw as *mut _));
+                }
+                false
+            } else {
+                true
+            }
+        });
+    });
+
     let hinst = GetModuleHandleW(None).unwrap_or_default();
     let cls_name = to_wide("DesktopOrganizerShellMenuHost");
     let wc = WNDCLASSW {
@@ -2177,14 +2259,22 @@ unsafe fn run_shell_context_menu_with_host(
         if allow_rename && verb == "rename" {
             outcome = ShellMenuOutcome::Rename;
         } else {
-            let ici = CMINVOKECOMMANDINFO {
-                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
+            const CMIC_MASK_ASYNCOK: u32 = 0x0010_0000;
+            let ici = CMINVOKECOMMANDINFOEX {
+                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+                fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | CMIC_MASK_ASYNCOK,
                 hwnd: host,
                 lpVerb: windows::core::PCSTR(verb_id as *const u8),
+                lpVerbW: PCWSTR(verb_id as *const u16),
                 nShow: SW_SHOWNORMAL.0,
+                ptInvoke: POINT {
+                    x: screen_x,
+                    y: screen_y,
+                },
                 ..Default::default()
             };
-            if let Err(e) = ctx.InvokeCommand(&ici) {
+            if let Err(e) = ctx.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) {
                 diag::error(&format!("ShellContextMenu InvokeCommand 失败 (verb={}): {}", verb, e));
             }
             outcome = ShellMenuOutcome::Invoked;
@@ -2216,8 +2306,15 @@ unsafe fn run_shell_context_menu_with_host(
         }
     }
 
-    let _ = DestroyWindow(host);
     let _ = DestroyMenu(hmenu);
+    if matches!(outcome, ShellMenuOutcome::Invoked) {
+        // Keep the owning host HWND alive briefly on this UI thread for async Shell extensions.
+        DEFERRED_SHELL_HOSTS.with(|q| {
+            q.borrow_mut().push((Instant::now(), host.0 as isize));
+        });
+    } else {
+        let _ = DestroyWindow(host);
+    }
     if !prev_fg.0.is_null() {
         let _ = SetForegroundWindow(prev_fg);
     }
@@ -2897,6 +2994,82 @@ pub fn read_ole_clipboard_file_state() -> (bool, Option<u32>) {
         }
         (has_hdrop, eff)
     }
+}
+
+/// Reads lowercase file paths currently on the Windows clipboard with a `DROPEFFECT_MOVE`
+/// (cut) effect so overlay boxes can dim cut icons like Windows Explorer.
+/// Cached by `GetClipboardSequenceNumber()` for near-zero overhead on repaint.
+pub fn read_cut_clipboard_paths() -> std::collections::HashSet<String> {
+    use parking_lot::Mutex;
+    use std::collections::HashSet;
+
+    static CACHE: once_cell::sync::Lazy<Mutex<(u32, HashSet<String>)>> =
+        once_cell::sync::Lazy::new(|| Mutex::new((u32::MAX, HashSet::new())));
+
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    {
+        let g = CACHE.lock();
+        if g.0 == seq {
+            return g.1.clone();
+        }
+    }
+
+    let mut set = HashSet::new();
+    let (has_drop, eff) = read_ole_clipboard_file_state();
+    if has_drop && eff == Some(DROPEFFECT_MOVE.0) {
+        unsafe {
+            if let Ok(obj) = OleGetClipboard() {
+                let f_drop = FORMATETC {
+                    cfFormat: CF_HDROP_FMT,
+                    ptd: std::ptr::null_mut(),
+                    dwAspect: DVASPECT_CONTENT.0,
+                    lindex: -1,
+                    tymed: TYMED_HGLOBAL.0 as u32,
+                };
+                if let Ok(mut med) = obj.GetData(&f_drop) {
+                    if (med.tymed & (TYMED_HGLOBAL.0 as u32)) != 0 {
+                        let hg = med.u.hGlobal;
+                        let ptr = GlobalLock(hg) as *const u8;
+                        if !ptr.is_null() {
+                            let df = &*(ptr as *const DROPFILES);
+                            let base_off = df.pFiles as usize;
+                            let total_sz = windows::Win32::System::Memory::GlobalSize(hg);
+                            if base_off < total_sz {
+                                let payload = std::slice::from_raw_parts(
+                                    ptr.add(base_off),
+                                    total_sz - base_off,
+                                );
+                                if df.fWide.as_bool() {
+                                    let mut pos = 0usize;
+                                    while pos + 2 <= payload.len() {
+                                        let mut u16s = Vec::new();
+                                        while pos + 2 <= payload.len() {
+                                            let w = u16::from_le_bytes([payload[pos], payload[pos + 1]]);
+                                            pos += 2;
+                                            if w == 0 {
+                                                break;
+                                            }
+                                            u16s.push(w);
+                                        }
+                                        if u16s.is_empty() {
+                                            break;
+                                        }
+                                        set.insert(String::from_utf16_lossy(&u16s).to_ascii_lowercase());
+                                    }
+                                }
+                            }
+                            let _ = GlobalUnlock(hg);
+                        }
+                    }
+                    windows::Win32::System::Ole::ReleaseStgMedium(&mut med);
+                }
+            }
+        }
+    }
+
+    let mut g = CACHE.lock();
+    *g = (seq, set.clone());
+    set
 }
 
 /// Writes `paths` to the Windows clipboard using an OLE `IDataObject` (`CF_HDROP` +

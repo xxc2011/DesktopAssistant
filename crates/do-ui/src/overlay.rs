@@ -3495,6 +3495,53 @@ fn show_item_menu(st: &mut OverlayState, bid: &str, item: &DesktopItem, sx: i32,
         }
     };
 
+    // Cross-directory multi-select: native SHBindToParent only supports a single parent folder,
+    // so show a complete batch menu instead of silently dropping all items except the first.
+    if sel_paths.len() > 1 && !do_core::native::are_paths_in_same_parent(&sel_paths) {
+        let is_pin_box = st
+            .cfg
+            .lock()
+            .boxes
+            .iter()
+            .any(|b| b.id == bid && b.is_pin_box());
+        let header = if do_core::i18n::is_en() {
+            format!("{} items selected (multiple folders)", sel_paths.len())
+        } else {
+            format!("已选中 {} 项（跨多个目录）", sel_paths.len())
+        };
+        let mut entries = vec![
+            MenuEntry::disabled(&header),
+            MenuEntry::sep(),
+            MenuEntry::item(3301, tr("全部打开", "Open All")),
+            MenuEntry::item(3302, tr("复制全部路径", "Copy All Paths")),
+        ];
+        if is_pin_box {
+            entries.push(MenuEntry::item(3303, tr("从此格子移出", "Remove from This Box")));
+        }
+        entries.push(MenuEntry::sep());
+        entries.push(MenuEntry::item(3304, tr("删除到回收站", "Delete to Recycle Bin")));
+        if let Some(c) = show_popup_menu(st.hwnd, sx, sy, &entries) {
+            match c {
+                3301 => {
+                    for p in &sel_paths {
+                        desktop_model::open_desktop_item_path(p);
+                    }
+                }
+                3302 => {
+                    let _ = copy_text_to_clipboard(&sel_paths.join("\r\n"));
+                }
+                3303 => remove_from_pin_box(st, bid, &sel_paths),
+                3304 => {
+                    let _ = recycle_delete(&sel_paths);
+                    refresh_items_inner(st);
+                    repaint_overlay(st);
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+
     match show_shell_context_menu_with_rename(&sel_paths, sx, sy, &[], sel_paths.len() == 1) {
         Ok(ShellMenuOutcome::Rename) => {
             if let Some(path) = sel_paths.first() {
@@ -3582,6 +3629,29 @@ fn rename_desktop_item(st: &mut OverlayState, bid: &str, old_path: &str) {
     }
     let new_p = parent.join(&new_name);
     let case_only = new_name.eq_ignore_ascii_case(&old_name);
+    if !is_dir {
+        let old_ext = old_p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let new_ext = new_p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if old_ext != new_ext
+            && !dialogs::ask_yes_no(
+                tr("更改文件扩展名", "Change File Extension"),
+                tr(
+                    "如果改变文件扩展名，可能会导致文件不可用。确定要更改吗？",
+                    "Changing the file extension may make the file unusable. Are you sure you want to change it?",
+                ),
+            )
+        {
+            return;
+        }
+    }
     if !case_only && new_p.exists() {
         dialogs::msg_warn(
             tr("重命名失败", "Rename Failed"),
@@ -3589,12 +3659,16 @@ fn rename_desktop_item(st: &mut OverlayState, bid: &str, old_path: &str) {
         );
         return;
     }
-    if let Err(e) = std::fs::rename(&old_p, &new_p) {
-        dialogs::msg_warn(
-            tr("重命名失败", "Rename Failed"),
-            &format!("{} ({e})", tr("文件可能正在使用中或没有权限", "File may be in use or access denied")),
-        );
-        return;
+    match do_core::native::shell_rename_item(old_path, &new_name) {
+        Ok(true) => {}
+        Ok(false) => return, // User cancelled UAC or Windows confirmation prompt
+        Err(e) => {
+            dialogs::msg_warn(
+                tr("重命名失败", "Rename Failed"),
+                &format!("{} ({e})", tr("文件可能正在使用中或没有权限", "File may be in use or access denied")),
+            );
+            return;
+        }
     }
 
     let new_path_str = new_p.to_string_lossy().into_owned();

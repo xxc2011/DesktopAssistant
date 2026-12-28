@@ -3,9 +3,28 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.27",
+    version: "v2.4.28",
     date: "2026-12-28",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.28.exe",
+    titleZh: "桌面格子 Shell 集成全面加固：IFileOperation 重命名提权/撤销 · CMINVOKECOMMANDINFOEX · 跨目录多选菜单 · 剪切半透明反馈",
+    titleEn: "Full Box Shell Integration Hardening: IFileOperation Rename, CMINVOKECOMMANDINFOEX, Batch Menu & Cut Dimming",
+    itemsZh: [
+      "重命名底层升级为 COM IFileOperation::RenameItem：支持公共桌面等受保护目录自动弹出 UAC 提权确认、接入 Windows Ctrl+Z 撤销栈与 SHChangeNotify(SHCNE_RENAMEITEM) 广播，并在修改普通文件扩展名时弹窗提醒防止误改。",
+      "右键菜单稳定性加固：升级为 CMINVOKECOMMANDINFOEX（携带点击坐标 ptInvoke、Unicode 与异步标志），并采用 UI 线程安全队列延迟 15 秒回收菜单宿主句柄，避免属性页/压缩工具/云盘等异步 Shell 弹窗闪退或失去焦点。",
+      "新增跨目录多选批量右键菜单：在自定义格子中混选不同目录/盘符文件时，自动弹出批量操作菜单（显示项数、全部打开、复制全部路径、从此格子移出、删除到回收站），不再静默只处理第一个文件。",
+      "新增剪切文件半透明视觉反馈：基于 GetClipboardSequenceNumber() 零开销缓存，在平铺 / 图片预览（含真缩略图）/ 详细信息三种视图中实时淡化被剪切文件的图标与文字，并响应 WM_CLIPBOARDUPDATE 即时重绘。"
+    ],
+    itemsEn: [
+      "COM IFileOperation::RenameItem: supports automatic UAC elevation for protected locations like Public Desktop, Windows Explorer Ctrl+Z undo stack, SHChangeNotify broadcasts, and extension-change confirmation prompts.",
+      "Context Menu Hardening: upgraded to CMINVOKECOMMANDINFOEX (passing ptInvoke, Unicode, and async flags) with deferred 15s UI-thread host cleanup so async Shell dialogs (Properties, archivers, cloud extensions) stay stable.",
+      "Cross-Folder Multi-Select Batch Menu: selecting items across multiple folders in custom boxes now displays a complete batch context menu (Open All, Copy All Paths, Remove from Box, Delete to Recycle Bin) instead of silently targeting only the first item.",
+      "Real-Time Cut Dimming: caches DROPEFFECT_MOVE paths via GetClipboardSequenceNumber() and dims cut icons, thumbnails, and labels across Tiles, Image Preview, and Details views immediately on WM_CLIPBOARDUPDATE."
+    ]
+  },
+  {
+    version: "v2.4.27",
+    date: "2026-12-28",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.27.exe",
     titleZh: "修复所有格子右键重命名不显示/无效 · 在线更新弹窗支持汇总展示最近 3 个新版本更新内容",
     titleEn: "Fix Box Item Rename Context Menu · Multi-Version Changelog (Up to 3 Releases) in Updater",

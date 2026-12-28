@@ -477,6 +477,9 @@ unsafe extern "system" fn host_wnd_proc(
             if let Some(ref hook) = st.clipboard_hook {
                 hook.on_clipboard_update(&st.clipboard, enabled);
             }
+            if st.overlay.is_visible() {
+                st.overlay.repaint();
+            }
             return LRESULT(0);
         }
         WM_TRAY_ICON => {

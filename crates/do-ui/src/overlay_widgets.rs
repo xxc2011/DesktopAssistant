@@ -569,6 +569,9 @@ pub fn draw_grid_box(
     let view_w = (w - BOX_PAD * 2.0 - 2.0).max(60.0);
     let view_h = (y + h - BOX_PAD - cur_y).max(20.0);
 
+    // Refresh clipboard cut-state cache once per box paint for Explorer-like dimmed icons.
+    refresh_cut_paths_cache();
+
     if items.is_empty() {
         let hint = if spec.is_pin_box() {
             i18n::t("把文件或文件夹拖到这里，或右键添加")
@@ -642,7 +645,9 @@ pub fn draw_grid_box(
                     let dh = (thumb.height as f32 * scale).max(12.0);
                     let dx = frame_x + (frame_w - dw) * 0.5;
                     let dy = frame_y + (frame_h - dh) * 0.5;
-                    p.draw_bgra_bitmap(dx, dy, dw, dh, thumb.width, thumb.height, &thumb.bgra, 1.0);
+                    let is_cut = is_item_cut(&item.path);
+                    let thumb_alpha = if is_cut { 0.45 } else { 1.0 };
+                    p.draw_bgra_bitmap(dx, dy, dw, dh, thumb.width, thumb.height, &thumb.bgra, thumb_alpha);
                     p.stroke_rounded_rect(dx, dy, dw, dh, 3.0, sub.with_alpha(110), 1.0, false);
                 } else {
                     let fallback_ic = icon_f.min(frame_h * 0.65);
@@ -660,7 +665,14 @@ pub fn draw_grid_box(
 
             let label_y = frame_y + frame_h + 3.0;
             let label_h = (card_h - frame_h - 8.0).max(20.0);
-            let label_fg = if item.missing { fg.with_alpha(120) } else { fg };
+            let is_cut = is_item_cut(&item.path);
+            let label_fg = if item.missing {
+                fg.with_alpha(120)
+            } else if is_cut {
+                fg.with_alpha(145)
+            } else {
+                fg
+            };
             p.draw_glow_text(
                 &item.display_name,
                 tx + 3.0,
@@ -722,7 +734,14 @@ pub fn draw_grid_box(
 
             let label_y = iy + icon_f + 2.0;
             let label_h = (tile_h - (icon_f + 8.0)).max(24.0);
-            let label_fg = if item.missing { fg.with_alpha(120) } else { fg };
+            let is_cut = is_item_cut(&item.path);
+            let label_fg = if item.missing {
+                fg.with_alpha(120)
+            } else if is_cut {
+                fg.with_alpha(145)
+            } else {
+                fg
+            };
             p.draw_glow_text(
                 &item.display_name,
                 tx + 3.0,
@@ -3720,8 +3739,32 @@ mod tests {
     }
 }
 
+thread_local! {
+    static CUT_PATHS_CACHE: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+fn refresh_cut_paths_cache() {
+    let paths = do_core::native::read_cut_clipboard_paths();
+    CUT_PATHS_CACHE.with(|c| {
+        *c.borrow_mut() = paths;
+    });
+}
+
+fn is_item_cut(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    CUT_PATHS_CACHE.with(|c| c.borrow().contains(&lower))
+}
+
 fn draw_box_item_icon(p: &Painter, pal: &Palette, item: &DesktopItem, ix: f32, iy: f32, icon_f: f32, sub: Rgba) {
-    let alpha_mul = if item.missing { 0.38 } else { 1.0 };
+    let is_cut = !item.missing && is_item_cut(&item.path);
+    let alpha_mul = if item.missing {
+        0.38
+    } else if is_cut {
+        0.45
+    } else {
+        1.0
+    };
     if item.missing {
         p.stroke_rounded_rect(ix, iy, icon_f, icon_f, 4.0, sub.with_alpha(130), 1.0, true);
     } else if let Some(ic) = icons::try_cached(&item.path, item.is_dir) {
@@ -3732,7 +3775,8 @@ fn draw_box_item_icon(p: &Painter, pal: &Palette, item: &DesktopItem, ix: f32, i
         } else {
             pal.accent
         };
-        p.fill_rounded_rect(ix + 2.0, iy + 2.0, icon_f - 4.0, icon_f - 4.0, 4.0, fallback_col.with_alpha(180));
+        let fill_a = if is_cut { 85 } else { 180 };
+        p.fill_rounded_rect(ix + 2.0, iy + 2.0, icon_f - 4.0, icon_f - 4.0, 4.0, fallback_col.with_alpha(fill_a));
     }
 }
 
@@ -3833,8 +3877,21 @@ fn draw_details_items(
         let iy = ry + (DETAILS_ROW_H - icon_f) * 0.5;
         draw_box_item_icon(p, pal, item, ix, iy, icon_f, sub);
 
-        let label_fg = if item.missing { fg.with_alpha(120) } else { fg };
-        let meta_fg = if item.missing { sub.with_alpha(105) } else { sub };
+        let is_cut = is_item_cut(&item.path);
+        let label_fg = if item.missing {
+            fg.with_alpha(120)
+        } else if is_cut {
+            fg.with_alpha(145)
+        } else {
+            fg
+        };
+        let meta_fg = if item.missing {
+            sub.with_alpha(105)
+        } else if is_cut {
+            sub.with_alpha(130)
+        } else {
+            sub
+        };
         p.draw_glow_text(
             &item.display_name,
             name_x + 24.0,

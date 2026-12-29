@@ -35,11 +35,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetWindowLongPtrW, IsWindow, LoadCursorW, PostMessageW, RegisterClassW, SetWindowLongPtrW,
-    ShowWindow, TranslateMessage, CS_DBLCLKS, GWLP_USERDATA, HMENU, IDC_ARROW, MSG, SW_RESTORE,
-    SW_SHOW, WM_APP, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WNDCLASSW,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
+    GetWindowLongPtrW, IsWindow, LoadCursorW, PostMessageW, RegisterClassW, SetCursor,
+    SetWindowLongPtrW, ShowWindow, TranslateMessage, CS_DBLCLKS, GWLP_USERDATA, HMENU, IDC_ARROW,
+    IDC_HAND, MSG, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW,
 };
 
 const WM_CLEANER_SCAN_DONE: u32 = WM_APP + 601;
@@ -89,6 +90,9 @@ struct CleanerState {
     items: Vec<CleanerItem>,
     selected_item_idx: Option<usize>,
     junk_scroll: f32,
+    detail_targets_scroll: f32,
+    detail_targets_max_scroll: f32,
+    detail_targets_area: RectF,
 
     // Async worker mailboxes
     busy_scanning: bool,
@@ -229,6 +233,9 @@ fn run_cleaner_window_thread(pal: Palette) {
             items: initial_items,
             selected_item_idx: Some(0),
             junk_scroll: 0.0,
+            detail_targets_scroll: 0.0,
+            detail_targets_max_scroll: 0.0,
+            detail_targets_area: RectF::new(0.0, 0.0, 0.0, 0.0),
             busy_scanning: false,
             busy_cleaning: false,
             busy_migrating: false,
@@ -920,11 +927,22 @@ unsafe extern "system" fn cleaner_wnd_proc(
             let my = pt.y as f32 / sc;
             if st.tab == MainTab::Report && st.history_area.contains(mx, my) {
                 st.history_scroll = (st.history_scroll - delta * 60.0).max(0.0);
+            } else if st.tab == MainTab::JunkClean && st.detail_targets_area.contains(mx, my) {
+                st.detail_targets_scroll = (st.detail_targets_scroll - delta * 56.0)
+                    .clamp(0.0, st.detail_targets_max_scroll);
             } else {
                 scroll_active_tab(st, -delta * 72.0);
             }
             let _ = InvalidateRect(hwnd, None, false);
             return LRESULT(0);
+        }
+        WM_SETCURSOR => {
+            if (lparam.0 & 0xFFFF) == 1 && !st.hover_cmd.is_empty() {
+                if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(cur);
+                    return LRESULT(1);
+                }
+            }
         }
         WM_MOUSEMOVE => {
             let sc = crate::d2d::effective_scale(hwnd);
@@ -1173,14 +1191,14 @@ fn handle_click(st: &mut CleanerState, cmd: &str) {
         }
 
         // Category filters
-        "cat_all" => { st.cat_filter = CatFilter::All; st.junk_scroll = 0.0; }
-        "cat_sys" => { st.cat_filter = CatFilter::WindowsSystem; st.junk_scroll = 0.0; }
-        "cat_brw" => { st.cat_filter = CatFilter::Browsers; st.junk_scroll = 0.0; }
-        "cat_soc" => { st.cat_filter = CatFilter::SocialOffice; st.junk_scroll = 0.0; }
-        "cat_dev" => { st.cat_filter = CatFilter::DevGames; st.junk_scroll = 0.0; }
+        "cat_all" => { st.cat_filter = CatFilter::All; st.junk_scroll = 0.0; st.detail_targets_scroll = 0.0; }
+        "cat_sys" => { st.cat_filter = CatFilter::WindowsSystem; st.junk_scroll = 0.0; st.detail_targets_scroll = 0.0; }
+        "cat_brw" => { st.cat_filter = CatFilter::Browsers; st.junk_scroll = 0.0; st.detail_targets_scroll = 0.0; }
+        "cat_soc" => { st.cat_filter = CatFilter::SocialOffice; st.junk_scroll = 0.0; st.detail_targets_scroll = 0.0; }
+        "cat_dev" => { st.cat_filter = CatFilter::DevGames; st.junk_scroll = 0.0; st.detail_targets_scroll = 0.0; }
 
         // Junk actions
-        "rescan" => start_scan_async(st),
+        "rescan" => { st.detail_targets_scroll = 0.0; start_scan_async(st); }
         "select_recommended" => {
             for it in &mut st.items {
                 it.checked = it.recommended;
@@ -1196,20 +1214,6 @@ fn handle_click(st: &mut CleanerState, cmd: &str) {
             st.tab = MainTab::ChatMigrate;
             if st.chat_items.is_empty() && !st.chat_scanning {
                 start_chat_scan_async(st);
-            }
-        }
-        "open_selected_target" => {
-            if let Some(idx) = st.selected_item_idx {
-                if let Some(it) = st.items.get(idx) {
-                    if let Some(first) = it.targets.first() {
-                        let s = first.to_string_lossy();
-                        if first.is_dir() {
-                            shell_open(&s, "", "");
-                        } else {
-                            open_in_explorer_select(&s);
-                        }
-                    }
-                }
             }
         }
 
@@ -1375,12 +1379,46 @@ fn handle_click(st: &mut CleanerState, cmd: &str) {
                 if let Ok(idx) = rest.parse::<usize>() {
                     if let Some(it) = st.items.get_mut(idx) {
                         it.checked = !it.checked;
-                        st.selected_item_idx = Some(idx);
+                        if st.selected_item_idx != Some(idx) {
+                            st.selected_item_idx = Some(idx);
+                            st.detail_targets_scroll = 0.0;
+                        }
                     }
                 }
             } else if let Some(rest) = other.strip_prefix("row_") {
                 if let Ok(idx) = rest.parse::<usize>() {
-                    st.selected_item_idx = Some(idx);
+                    if st.selected_item_idx != Some(idx) {
+                        st.selected_item_idx = Some(idx);
+                        st.detail_targets_scroll = 0.0;
+                    }
+                }
+            } else if let Some(rest) = other.strip_prefix("open_target_idx_") {
+                if let (Ok(tidx), Some(sel)) = (rest.parse::<usize>(), st.selected_item_idx) {
+                    if let Some(target) = st.items.get(sel).and_then(|it| it.targets.get(tidx)).cloned() {
+                        let s = target.to_string_lossy().into_owned();
+                        if target.exists() {
+                            if target.is_dir() {
+                                shell_open(&s, "", "");
+                            } else {
+                                open_in_explorer_select(&s);
+                            }
+                            st.status_text = format!("{}{}", tr("已打开目录：", "Opened: "), s);
+                        } else if let Some(anc) = target.ancestors().skip(1).find(|p| p.exists()) {
+                            let anc_s = anc.to_string_lossy().into_owned();
+                            shell_open(&anc_s, "", "");
+                            st.status_text = format!(
+                                "{}{}",
+                                tr("该目录暂未生成，已打开上级目录：", "Folder does not exist yet; opened parent: "),
+                                anc_s
+                            );
+                        } else {
+                            st.status_text = format!(
+                                "{}{}",
+                                tr("目录不存在且无法定位上级目录：", "Folder not found: "),
+                                s
+                            );
+                        }
+                    }
                 }
             } else if let Some(rest) = other.strip_prefix("wiz_drv_") {
                 if let Some(ch) = rest.chars().next() {
@@ -1434,6 +1472,7 @@ fn paint_cleaner(st: &mut CleanerState) {
     st.sb_track = RectF::new(0.0, 0.0, 0.0, 0.0);
     st.sb_thumb = RectF::new(0.0, 0.0, 0.0, 0.0);
     st.history_area = RectF::new(0.0, 0.0, 0.0, 0.0);
+    st.detail_targets_area = RectF::new(0.0, 0.0, 0.0, 0.0);
 
     let pal = st.pal;
     let w = st.width;
@@ -1784,17 +1823,149 @@ fn paint_tab_junk(p: &Painter, st: &mut CleanerState, w: f32, h: f32) {
             true,
             false,
         );
-        dy += 24.0;
-
-        for t in it.targets.iter().take(4) {
-            if dy + 18.0 > body_y + body_h - 78.0 {
-                break;
-            }
-            p.draw_text(&t.to_string_lossy(), dx, dy, dw, 18.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
-            dy += 18.0;
-        }
+        dy += 22.0;
 
         let is_chat = matches!(it.id, "app_wechat_media" | "app_wechat_cache" | "app_qq_media" | "app_qq_cache" | "app_im_office" | "app_intl_chat_media" | "app_intl_chat_cache");
+        let bot_reserve = if is_chat { 50.0 } else { 14.0 };
+        let list_bot = body_y + body_h - bot_reserve;
+
+        if it.targets.is_empty() {
+            st.detail_targets_max_scroll = 0.0;
+            st.detail_targets_scroll = 0.0;
+            p.draw_text(
+                tr("该项目通过系统命令清理，无独立目录。", "Cleaned via system command; no standalone folder."),
+                dx,
+                dy + 4.0,
+                dw,
+                24.0,
+                11.0,
+                FontWeight::Normal,
+                pal.text_sub,
+                TextAlign::Left,
+                false,
+                true,
+            );
+        } else {
+            p.draw_text(
+                tr("垃圾所在目录（点击任意目录直接打开）：", "Target Locations (click any path to open):"),
+                dx,
+                dy,
+                dw,
+                18.0,
+                10.5,
+                FontWeight::Normal,
+                pal.text_sub,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            dy += 24.0;
+
+            let list_rc = RectF::new(dx, dy, dw, (list_bot - dy).max(40.0));
+            st.detail_targets_area = list_rc;
+
+            let card_h = 44.0f32;
+            let card_gap = 8.0f32;
+            let step = card_h + card_gap;
+            let content_h = (it.targets.len() as f32) * step - card_gap;
+            st.detail_targets_max_scroll = (content_h - list_rc.h).max(0.0);
+            st.detail_targets_scroll = st.detail_targets_scroll.clamp(0.0, st.detail_targets_max_scroll);
+
+            let has_sb = st.detail_targets_max_scroll > 1.0;
+            let card_w = (list_rc.w - if has_sb { 10.0 } else { 0.0 }).max(120.0);
+
+            p.push_clip(list_rc.x, list_rc.y, list_rc.w, list_rc.h);
+            for (ti, t) in it.targets.iter().enumerate() {
+                let cy = list_rc.y + (ti as f32) * step - st.detail_targets_scroll;
+                if cy + card_h < list_rc.y || cy > list_rc.y + list_rc.h {
+                    continue;
+                }
+                let crc = RectF::new(list_rc.x, cy, card_w, card_h);
+                let cmd = format!("open_target_idx_{}", ti);
+                let is_hov = st.hover_cmd == cmd;
+
+                let bg = if is_hov {
+                    pal.accent.with_alpha(28)
+                } else {
+                    pal.panel_bg
+                };
+                let border = if is_hov {
+                    pal.accent.with_alpha(190)
+                } else {
+                    pal.panel_border.with_alpha(135)
+                };
+                p.fill_rounded_rect(crc.x, crc.y, crc.w, crc.h, 6.0, bg);
+                p.stroke_rounded_rect(crc.x, crc.y, crc.w, crc.h, 6.0, border, 1.0, false);
+
+                // Index badge
+                let idx_txt = format!("{}.", ti + 1);
+                p.draw_text(
+                    &idx_txt,
+                    crc.x + 8.0,
+                    crc.y + 6.0,
+                    20.0,
+                    18.0,
+                    10.5,
+                    FontWeight::SemiBold,
+                    if is_hov { pal.accent_text } else { pal.text_sub },
+                    TextAlign::Left,
+                    true,
+                    false,
+                );
+
+                // Full wrapped path (up to 2 clean lines inside 44px card)
+                let open_col_w = 54.0;
+                let path_x = crc.x + 28.0;
+                let path_w = (crc.w - 36.0 - open_col_w).max(60.0);
+                p.draw_text(
+                    &t.to_string_lossy(),
+                    path_x,
+                    crc.y + 6.0,
+                    path_w,
+                    card_h - 12.0,
+                    10.5,
+                    FontWeight::Normal,
+                    if is_hov { pal.accent_text } else { pal.text },
+                    TextAlign::Left,
+                    false,
+                    true,
+                );
+
+                // Right-side "打开 ↗" hint
+                p.draw_text(
+                    tr("打开 ↗", "Open ↗"),
+                    crc.x + crc.w - open_col_w - 6.0,
+                    crc.y,
+                    open_col_w,
+                    crc.h,
+                    10.5,
+                    if is_hov { FontWeight::SemiBold } else { FontWeight::Normal },
+                    if is_hov { pal.accent_text } else { pal.text_sub },
+                    TextAlign::Right,
+                    true,
+                    false,
+                );
+
+                let vis_top = crc.y.max(list_rc.y);
+                let vis_bot = (crc.y + crc.h).min(list_rc.y + list_rc.h);
+                if vis_bot > vis_top {
+                    st.clicks.push((cmd, RectF::new(crc.x, vis_top, crc.w, vis_bot - vis_top)));
+                }
+            }
+            p.pop_clip();
+
+            if has_sb {
+                let track_x = list_rc.x + list_rc.w - 5.0;
+                let track_y = list_rc.y + 2.0;
+                let track_h = (list_rc.h - 4.0).max(20.0);
+                p.fill_rounded_rect(track_x, track_y, 4.0, track_h, 2.0, pal.panel_border.with_alpha(70));
+                let thumb_h = ((list_rc.h / content_h.max(1.0)) * track_h).clamp(24.0, track_h);
+                let ratio = (st.detail_targets_scroll / st.detail_targets_max_scroll).clamp(0.0, 1.0);
+                let thumb_y = track_y + ratio * (track_h - thumb_h).max(0.0);
+                p.fill_rounded_rect(track_x, thumb_y, 4.0, thumb_h, 2.0, pal.text_sub.with_alpha(150));
+            }
+        }
+
         if is_chat {
             draw_pill_btn(
                 p,
@@ -1802,15 +1973,12 @@ fn paint_tab_junk(p: &Painter, st: &mut CleanerState, w: f32, h: f32) {
                 "goto_chat_migrate",
                 tr("不想删除？去「聊天数据迁移」移到其他盘 →", "Don't delete? Move via Chat Migration →"),
                 dx,
-                body_y + body_h - 74.0,
+                body_y + body_h - 40.0,
                 dw.min(280.0),
                 28.0,
                 true,
                 Some(Rgba::rgb(0x25, 0x63, 0xEB)),
             );
-        }
-        if !it.targets.is_empty() {
-            draw_pill_btn(p, st, "open_selected_target", tr("在资源管理器打开首个目录", "Open Folder in Explorer"), dx, body_y + body_h - 38.0, 186.0, 28.0, false, None);
         }
     }
 

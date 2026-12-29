@@ -169,6 +169,17 @@ pub fn build_agent_with_ua(connect_secs: u64, total_secs: u64, user_agent: &str)
     build_agent_for(&current_proxy_config(), connect_secs, total_secs, Some(user_agent))
 }
 
+fn sort_addrs_prefer_ipv4(addrs: &mut [std::net::SocketAddr]) {
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+}
+
+fn prefer_ipv4_resolver(netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    let mut addrs: Vec<_> = netloc.to_socket_addrs()?.collect();
+    sort_addrs_prefer_ipv4(&mut addrs);
+    Ok(addrs)
+}
+
 /// Builds a `ureq::Agent` for a specific `ProxyCfg` (useful for testing unsaved proxy inputs).
 pub fn build_agent_for(
     cfg: &ProxyCfg,
@@ -178,7 +189,8 @@ pub fn build_agent_for(
 ) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(connect_secs))
-        .timeout(Duration::from_secs(total_secs));
+        .timeout(Duration::from_secs(total_secs))
+        .resolver(prefer_ipv4_resolver);
     if let Some(ua) = user_agent {
         b = b.user_agent(ua);
     }
@@ -267,5 +279,16 @@ mod tests {
             parse_windows_proxy_server("socks=127.0.0.1:10808"),
             Some("socks5://127.0.0.1:10808".to_string())
         );
+    }
+
+    #[test]
+    fn test_sort_addrs_prefers_ipv4() {
+        use std::net::SocketAddr;
+        let v6: SocketAddr = "[2606:4700:3036::6815:9a3]:443".parse().unwrap();
+        let v4_a: SocketAddr = "104.21.9.163:443".parse().unwrap();
+        let v4_b: SocketAddr = "172.67.160.74:443".parse().unwrap();
+        let mut addrs = vec![v6, v4_a, v4_b];
+        sort_addrs_prefer_ipv4(&mut addrs);
+        assert_eq!(addrs, vec![v4_a, v4_b, v6]);
     }
 }

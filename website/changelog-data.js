@@ -3,9 +3,28 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
+    version: "v2.4.29",
+    date: "2026-12-29",
+    latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.29.exe",
+    titleZh: "天气默认自动定位与一站式城市搜索弹窗 · 电脑清理大师目录逐项打开与舒展排版 · 更新下载链路提速优化",
+    titleEn: "Weather Auto-Location & Guided City Picker · Clickable PC Cleaner Paths · IPv4 & CDN Cache Optimizations",
+    itemsZh: [
+      "天气默认自动定位：未手动设定城市时启动自动通过多源 IP 定位（国内优先精准气象编码，海外自动经纬度回退；保留老用户已手动指定的城市），并修复 7 天预报兜底逻辑与设置保存即刻刷新。",
+      "城市搜索界面与指引重构：设置页升级为「定位状态卡片 + 搜索并切换城市 / 自动定位」按钮；新增同风格一站式城市搜索选择弹窗（两步指引、回车异步搜索、常用城市快捷列表、单击选中/双击直达）。",
+      "电脑清理大师垃圾目录交互升级：移除底部「在资源管理器打开首个目录」按钮，完整展示全部垃圾目录并改为舒展可点击卡片（支持逐项直接打开或自动定位上级目录、滚轮滚动与手型光标）。",
+      "在线更新与下载链路优化：全局网络优先 IPv4（兼容 IPv6 回退），移除 .exe 下载缓存击穿参数并配合 R2 Cache-Control 提升 CDN 缓存命中率。"
+    ],
+    itemsEn: [
+      "Weather Auto-Location: automatically detects your city via multi-source IP geolocation when unconfigured (preferring native CMA codes in China and geo coordinates globally; preserves existing manual cities), fixes 7-day forecast fallback, and refreshes immediately on Save.",
+      "Guided City Picker UI: redesigned the Date & Weather panel with a clear location status card and prominent Search & Switch City / Auto-Locate buttons, backed by a matching D2D picker dialog with step-by-step hints, async Enter search, popular cities, and double-click apply.",
+      "PC Cleaner Clickable Locations: removed the single 'Open Folder in Explorer' footer button, displays all target paths without truncation as roomy clickable cards (with direct open / parent fallback, independent wheel scroll, and hand cursor).",
+      "Updater & CDN Optimization: prefers IPv4 with graceful IPv6 fallback globally, removes per-second cache busters and no-cache headers on .exe downloads, and sets Cache-Control on R2 uploads for better edge cache hit rates."
+    ]
+  },
+  {
     version: "v2.4.28",
     date: "2026-12-28",
-    latest: true,
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.28.exe",
     titleZh: "桌面格子 Shell 集成全面加固：IFileOperation 重命名提权/撤销 · CMINVOKECOMMANDINFOEX · 跨目录多选菜单 · 剪切半透明反馈",
     titleEn: "Full Box Shell Integration Hardening: IFileOperation Rename, CMINVOKECOMMANDINFOEX, Batch Menu & Cut Dimming",

@@ -361,16 +361,11 @@ pub fn download_exe_with_progress(
     mut on_progress: impl FnMut(u64, u64),
 ) -> anyhow::Result<Vec<u8>> {
     let agent = crate::net::build_agent(10, 90);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let sep = if exe_url.contains('?') { '&' } else { '?' };
-    let bust_url = format!("{exe_url}{sep}_t={ts}");
+    // Keep caller-supplied version query (e.g. `?v=2.4.28`) intact without adding a per-second
+    // `_t` cache buster or `Cache-Control: no-cache`, so CDN edge caches can serve `HIT`.
     let resp = agent
-        .get(&bust_url)
+        .get(exe_url)
         .set("User-Agent", &format!("DesktopAssistant/{}", app_info::VERSION))
-        .set("Cache-Control", "no-cache")
         .call()?;
 
     let total_bytes = resp

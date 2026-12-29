@@ -118,6 +118,7 @@ struct ControllerState {
     shutdown_warn_open: Arc<std::sync::atomic::AtomicBool>,
     taskbar_created_msg: u32,
     last_search_index_sig: String,
+    last_weather_sig: (bool, bool, String),
 }
 
 pub fn run_app(opts: StartOptions) -> Result<()> {
@@ -259,6 +260,10 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         unsafe { RegisterWindowMessageW(PCWSTR(to_wide("TaskbarCreated").as_ptr())) };
     let initial_search_sig = do_search::engine::index_config_signature(&cfg.lock().search);
 
+    let initial_weather_sig = {
+        let g = cfg.lock();
+        (g.weather.enabled, g.weather.auto_locate, g.weather.city_code.clone())
+    };
     let mut st = Box::new(ControllerState {
         host_hwnd,
         cfg: cfg.clone(),
@@ -280,6 +285,7 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         shutdown_warn_open: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         taskbar_created_msg,
         last_search_index_sig: initial_search_sig,
+        last_weather_sig: initial_weather_sig,
     });
 
     // Sync global proxy early before any startup network calls (weather / wallpaper / update)
@@ -773,6 +779,17 @@ fn apply_runtime_settings(st: &mut ControllerState) {
 
     DoubleCtrlHook::set_enabled(cfg.search.enabled && cfg.search.double_ctrl);
     weather::set_ttl_hours(cfg.weather.refresh_hours);
+    let next_weather_sig = (
+        cfg.weather.enabled,
+        cfg.weather.auto_locate,
+        cfg.weather.city_code.clone(),
+    );
+    if next_weather_sig != st.last_weather_sig {
+        st.last_weather_sig = next_weather_sig;
+        if cfg.weather.enabled {
+            trigger_weather_refresh(st, true);
+        }
+    }
     st.clipboard.set_max_items(cfg.clipboard.max_items);
     note_store::set_max_count(cfg.notes.max_count);
     note_store::set_allow_hello(cfg.notes.allow_hello);
@@ -1472,16 +1489,39 @@ fn new_pin_box_action(st: &mut ControllerState) {
 }
 
 fn trigger_weather_refresh(st: &ControllerState, force: bool) {
-    let (enabled, code, city) = {
+    let (enabled, auto_locate, mut code, mut city) = {
         let g = st.cfg.lock();
-        (g.weather.enabled, g.weather.city_code.clone(), g.weather.city.clone())
+        (
+            g.weather.enabled,
+            g.weather.auto_locate,
+            g.weather.city_code.clone(),
+            g.weather.city.clone(),
+        )
     };
     if !enabled {
         return;
     }
     let slot = st.pending_weather.clone();
+    let cfg_arc = st.cfg.clone();
     let host_raw = st.host_hwnd.0 as isize;
     thread::spawn(move || {
+        if auto_locate || code.trim().is_empty() {
+            if let Some(loc) = weather::auto_detect_location() {
+                code = loc.city_code.clone();
+                city = loc.city.clone();
+                let mut g = cfg_arc.lock();
+                if g.weather.auto_locate || g.weather.city_code.trim().is_empty() {
+                    g.weather.city_code = loc.city_code;
+                    g.weather.city = loc.city;
+                    let _ = g.save(false);
+                }
+            } else if code.trim().is_empty() {
+                let (def_code, def_city) =
+                    do_core::i18n::default_city_for_lang(do_core::i18n::detect_system_lang());
+                code = def_code.to_string();
+                city = def_city.to_string();
+            }
+        }
         let rep = weather::fetch(&code, &city, force);
         if rep.ok {
             *slot.lock() = Some(rep);

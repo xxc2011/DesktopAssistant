@@ -147,9 +147,168 @@ pub fn search_locations(query: &str) -> Vec<(String, String, String)> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeoLocation {
+    pub city_code: String,
+    pub city: String,
+    pub region: String,
+}
+
+fn match_cn_city_code(raw_city: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let cleaned = raw_city
+        .trim()
+        .trim_end_matches('市')
+        .trim_end_matches('区')
+        .trim_end_matches('县')
+        .trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    city_table::CITY_TABLE
+        .iter()
+        .find(|(_, c, _)| *c == cleaned)
+        .copied()
+}
+
+fn geo_from_ip_fields(
+    city: &str,
+    region: &str,
+    country: &str,
+    country_code: &str,
+    lat: f64,
+    lon: f64,
+) -> Option<GeoLocation> {
+    let city_t = city.trim();
+    if city_t.is_empty() || !lat.is_finite() || !lon.is_finite() {
+        return None;
+    }
+    if country_code.eq_ignore_ascii_case("CN") {
+        if let Some((code, norm_city, prov)) = match_cn_city_code(city_t) {
+            return Some(GeoLocation {
+                city_code: code.to_string(),
+                city: norm_city.to_string(),
+                region: prov.to_string(),
+            });
+        }
+    }
+    let reg = if !region.trim().is_empty() {
+        region.trim().to_string()
+    } else {
+        country.trim().to_string()
+    };
+    Some(GeoLocation {
+        city_code: format!("geo:{:.4},{:.4}", lat, lon),
+        city: city_t.to_string(),
+        region: reg,
+    })
+}
+
+pub fn parse_weather_cn_ip_js(js: &str) -> Option<GeoLocation> {
+    let id_re = Regex::new(r#"var\s+id\s*=\s*"(\d{9,})""#).ok()?;
+    let addr_re = Regex::new(r#"var\s+addr\s*=\s*"([^"]*)""#).ok()?;
+    let code = id_re.captures(js)?.get(1)?.as_str().trim().to_string();
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let addr = addr_re
+        .captures(js)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .unwrap_or("");
+    let parts: Vec<&str> = addr
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let (city, region) = match parts.as_slice() {
+        [prov, city, dist, ..] => {
+            let disp = if let Some((norm, _)) = city_table::find_by_code(&code) {
+                norm.to_string()
+            } else if *dist == *city {
+                (*city).to_string()
+            } else {
+                format!("{}·{}", city, dist)
+            };
+            (disp, (*prov).to_string())
+        }
+        [prov, city] => ((*city).to_string(), (*prov).to_string()),
+        [only] => ((*only).to_string(), String::new()),
+        [] => {
+            let (norm, prov) = city_table::find_by_code(&code)?;
+            (norm.to_string(), prov.to_string())
+        }
+    };
+    if city.is_empty() {
+        return None;
+    }
+    Some(GeoLocation {
+        city_code: code,
+        city,
+        region,
+    })
+}
+
+pub fn parse_ip_api_json(body: &str) -> Option<GeoLocation> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    if v.get("status").and_then(|s| s.as_str()) != Some("success") {
+        return None;
+    }
+    let city = v.get("city").and_then(|s| s.as_str()).unwrap_or("");
+    let region = v.get("regionName").and_then(|s| s.as_str()).unwrap_or("");
+    let country = v.get("country").and_then(|s| s.as_str()).unwrap_or("");
+    let country_code = v.get("countryCode").and_then(|s| s.as_str()).unwrap_or("");
+    let lat = v.get("lat").and_then(|n| n.as_f64())?;
+    let lon = v.get("lon").and_then(|n| n.as_f64())?;
+    geo_from_ip_fields(city, region, country, country_code, lat, lon)
+}
+
+fn parse_ipwho_json(body: &str) -> Option<GeoLocation> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    if v.get("success").and_then(|b| b.as_bool()) != Some(true) {
+        return None;
+    }
+    let city = v.get("city").and_then(|s| s.as_str()).unwrap_or("");
+    let region = v.get("region").and_then(|s| s.as_str()).unwrap_or("");
+    let country = v.get("country").and_then(|s| s.as_str()).unwrap_or("");
+    let country_code = v.get("country_code").and_then(|s| s.as_str()).unwrap_or("");
+    let lat = v.get("latitude").and_then(|n| n.as_f64())?;
+    let lon = v.get("longitude").and_then(|n| n.as_f64())?;
+    geo_from_ip_fields(city, region, country, country_code, lat, lon)
+}
+
+/// Detects the user's current city automatically using 3 free, key-less IP geolocation
+/// endpoints (preferring `weather.com.cn` inside China, then `ip-api.com`, then `ipwho.is`).
+pub fn auto_detect_location() -> Option<GeoLocation> {
+    // Source 1: weather.com.cn IP endpoint (returns native 9-digit CMA code in mainland China)
+    if let Ok(js) = http_get_text_with_timeout("http://wgeo.weather.com.cn/ip/", true, 4, 6) {
+        if let Some(loc) = parse_weather_cn_ip_js(&js) {
+            return Some(loc);
+        }
+    }
+    // Source 2: ip-api.com (global + zh-CN/en labels + coordinates)
+    let lang = if do_core::i18n::is_en() { "en" } else { "zh-CN" };
+    let ip_api_url = format!(
+        "http://ip-api.com/json/?lang={}&fields=status,country,countryCode,regionName,city,lat,lon",
+        lang
+    );
+    if let Ok(body) = http_get_text_with_timeout(&ip_api_url, false, 4, 6) {
+        if let Some(loc) = parse_ip_api_json(&body) {
+            return Some(loc);
+        }
+    }
+    // Source 3: ipwho.is (HTTPS fallback)
+    if let Ok(body) = http_get_text_with_timeout("https://ipwho.is/", false, 4, 6) {
+        if let Some(loc) = parse_ipwho_json(&body) {
+            return Some(loc);
+        }
+    }
+    None
+}
+
 pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport {
+    let default_pair = do_core::i18n::default_city_for_lang(do_core::i18n::detect_system_lang());
     let code = if city_code.trim().is_empty() {
-        "101280601"
+        default_pair.0
     } else {
         city_code.trim()
     };
@@ -213,7 +372,7 @@ pub fn fetch(city_code: &str, city_fallback: &str, force: bool) -> WeatherReport
             .filter(|c| !c.city.is_empty())
             .map(|c| c.city.clone())
             .unwrap_or_else(|| city_name.clone());
-        let results = search_cities(&q_name);
+        let results = search_locations(&q_name);
         if let Some((geo_code, _, _)) = results.into_iter().find(|(c, _, _)| c.starts_with("geo:")) {
             if let Some(coords) = geo_code.strip_prefix("geo:") {
                 let om = fetch_open_meteo(code, coords, &q_name);
@@ -428,7 +587,16 @@ fn fetch_open_meteo(full_code: &str, coords: &str, city_fallback: &str) -> Weath
 }
 
 fn http_get_text(url: &str, with_referer: bool) -> anyhow::Result<String> {
-    let agent = crate::net::build_agent(6, 14);
+    http_get_text_with_timeout(url, with_referer, 6, 14)
+}
+
+fn http_get_text_with_timeout(
+    url: &str,
+    with_referer: bool,
+    connect_secs: u64,
+    total_secs: u64,
+) -> anyhow::Result<String> {
+    let agent = crate::net::build_agent(connect_secs, total_secs);
     let mut req = agent
         .get(url)
         .set("User-Agent", "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1");
@@ -554,6 +722,36 @@ fn parse_current_js(js: &str) -> Option<CurrentWeather> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_weather_cn_ip_js_parses_district_and_city() {
+        let district_js = r#"var ip="14.154.125.231";var id="101280602";var addr="广东,深圳,罗湖";"#;
+        let loc = parse_weather_cn_ip_js(district_js).unwrap();
+        assert_eq!(loc.city_code, "101280602");
+        assert_eq!(loc.city, "深圳·罗湖");
+        assert_eq!(loc.region, "广东");
+
+        let city_js = r#"var ip="1.2.3.4";var id="101010100";var addr="北京,北京";"#;
+        let loc2 = parse_weather_cn_ip_js(city_js).unwrap();
+        assert_eq!(loc2.city_code, "101010100");
+        assert_eq!(loc2.city, "北京");
+        assert_eq!(loc2.region, "北京");
+    }
+
+    #[test]
+    fn parse_ip_api_json_matches_cn_table_and_overseas_geo() {
+        let cn = r#"{"status":"success","country":"中国","countryCode":"CN","regionName":"广东","city":"深圳市","lat":22.5455,"lon":114.0683}"#;
+        let loc_cn = parse_ip_api_json(cn).unwrap();
+        assert_eq!(loc_cn.city_code, "101280601");
+        assert_eq!(loc_cn.city, "深圳");
+        assert_eq!(loc_cn.region, "广东");
+
+        let overseas = r#"{"status":"success","country":"Japan","countryCode":"JP","regionName":"Tokyo","city":"Tokyo","lat":35.6762,"lon":139.6503}"#;
+        let loc_jp = parse_ip_api_json(overseas).unwrap();
+        assert_eq!(loc_jp.city_code, "geo:35.6762,139.6503");
+        assert_eq!(loc_jp.city, "Tokyo");
+        assert_eq!(loc_jp.region, "Tokyo");
+    }
 
     #[test]
     #[ignore]

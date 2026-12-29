@@ -1008,6 +1008,9 @@ impl Default for WallpaperCfg {
 pub struct WeatherCfg {
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Auto-detect weather location via IP when the user has not chosen a city.
+    #[serde(default)]
+    pub auto_locate: bool,
     #[serde(default = "default_city_code")]
     pub city_code: String,
     #[serde(default = "default_city_name")]
@@ -1020,10 +1023,10 @@ pub struct WeatherCfg {
 }
 
 fn default_city_code() -> String {
-    "101280601".to_string()
+    String::new()
 }
 fn default_city_name() -> String {
-    "深圳".to_string()
+    String::new()
 }
 fn default_weather_hours() -> f64 {
     3.0
@@ -1036,8 +1039,9 @@ impl Default for WeatherCfg {
     fn default() -> Self {
         Self {
             enabled: true,
-            city_code: default_city_code(),
-            city: default_city_name(),
+            auto_locate: true,
+            city_code: String::new(),
+            city: String::new(),
             refresh_hours: 3.0,
             temp_unit: default_temp_unit(),
         }
@@ -2904,19 +2908,18 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn defaults() -> Self {
         let sys_lang = crate::i18n::detect_system_lang();
-        let mut weather = WeatherCfg::default();
+        let weather = WeatherCfg {
+            temp_unit: if !matches!(sys_lang, crate::i18n::Lang::ZhCn | crate::i18n::Lang::ZhTw) {
+                let langid = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+                crate::i18n::default_temp_unit_for_langid(langid).to_string()
+            } else {
+                default_temp_unit()
+            },
+            ..WeatherCfg::default()
+        };
         let mut datetime = DatetimeCfg::default();
         if !matches!(sys_lang, crate::i18n::Lang::ZhCn | crate::i18n::Lang::ZhTw) {
-            let (code, city) = crate::i18n::default_city_for_lang(sys_lang);
-            weather.city_code = code.to_string();
-            weather.city = city.to_string();
-            let langid = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-            weather.temp_unit = crate::i18n::default_temp_unit_for_langid(langid).to_string();
             datetime.show_lunar = false;
-        } else if sys_lang == crate::i18n::Lang::ZhTw {
-            let (code, city) = crate::i18n::default_city_for_lang(sys_lang);
-            weather.city_code = code.to_string();
-            weather.city = city.to_string();
         }
         Self {
             version: CURRENT_VERSION,
@@ -3407,6 +3410,9 @@ impl AppConfig {
 
         // Weather & Datetime clamps
         self.weather.refresh_hours = self.weather.refresh_hours.clamp(1.0, 24.0);
+        if self.weather.city_code.trim().is_empty() {
+            self.weather.auto_locate = true;
+        }
         if !matches!(self.datetime.mode.as_str(), "day" | "week" | "month") {
             self.datetime.mode = "day".to_string();
         }
@@ -4161,5 +4167,25 @@ mod tests {
                 .map(|b| b.view.as_str()),
             Some("details")
         );
+    }
+
+    #[test]
+    fn weather_defaults_to_auto_locate_and_preserves_legacy_manual_city() {
+        let fresh = AppConfig::defaults();
+        assert!(fresh.weather.auto_locate);
+        assert!(fresh.weather.city_code.is_empty());
+
+        let legacy: WeatherCfg =
+            serde_json::from_str(r#"{"enabled":true,"city_code":"101010100","city":"北京"}"#)
+                .unwrap();
+        assert!(!legacy.auto_locate);
+        assert_eq!(legacy.city_code, "101010100");
+        assert_eq!(legacy.city, "北京");
+
+        let mut empty_cfg = AppConfig::defaults();
+        empty_cfg.weather =
+            serde_json::from_str(r#"{"enabled":true,"city_code":"","city":""}"#).unwrap();
+        empty_cfg.canonicalize();
+        assert!(empty_cfg.weather.auto_locate);
     }
 }

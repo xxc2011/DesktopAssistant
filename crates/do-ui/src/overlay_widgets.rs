@@ -1216,8 +1216,13 @@ pub fn draw_date_weather_panel(
                 }
             }
         } else {
+            let loading_lbl = if cfg.weather.city.trim().is_empty() {
+                tr("正在自动定位天气…", "Auto-locating weather…").to_string()
+            } else {
+                format!("{} · {}", cfg.weather.city, tr("点击刷新天气…", "Click to refresh weather…"))
+            };
             p.draw_glow_text(
-                &format!("{} · {}", cfg.weather.city, tr("点击刷新天气…", "Click to refresh weather…")),
+                &loading_lbl,
                 x + pad,
                 cy + 14.0 * s,
                 w - pad * 2.0,

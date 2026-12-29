@@ -4397,3 +4397,964 @@ unsafe extern "system" fn alarm_popup_proc(
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
+
+// =========================================================================
+// Guided Weather Location Picker Dialog (D2D, matches SettingsWindow style)
+// =========================================================================
+
+const WM_CITY_SEARCH_DONE: u32 = WM_APP + 511;
+
+#[derive(Debug, Clone)]
+pub enum PickedWeatherLocation {
+    AutoLocate,
+    Manual {
+        code: String,
+        city: String,
+        region: String,
+    },
+}
+
+struct CityPickerLayout {
+    close_rc: crate::overlay_widgets::RectF,
+    input_rc: crate::overlay_widgets::RectF,
+    search_btn_rc: crate::overlay_widgets::RectF,
+    auto_btn_rc: crate::overlay_widgets::RectF,
+    list_rc: crate::overlay_widgets::RectF,
+    cancel_rc: crate::overlay_widgets::RectF,
+    ok_rc: crate::overlay_widgets::RectF,
+}
+
+fn city_picker_layout(w: f32, h: f32) -> CityPickerLayout {
+    use crate::overlay_widgets::RectF;
+    let pad = 20.0;
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    let auto_w = 96.0;
+    let search_w = 78.0;
+    let gap = 8.0;
+    let row_y = 78.0;
+    let row_h = 38.0;
+    let auto_btn_rc = RectF::new(w - pad - auto_w, row_y, auto_w, row_h);
+    let search_btn_rc = RectF::new(auto_btn_rc.x - gap - search_w, row_y, search_w, row_h);
+    let input_rc = RectF::new(pad, row_y, (search_btn_rc.x - gap - pad).max(120.0), row_h);
+    let list_top = 150.0;
+    let bot_h = 56.0;
+    let list_h = (h - list_top - bot_h - 6.0).max(140.0);
+    let list_rc = RectF::new(pad, list_top, w - pad * 2.0, list_h);
+    let ok_w = 148.0;
+    let cancel_w = 76.0;
+    let btn_y = h - 46.0;
+    let ok_rc = RectF::new(w - pad - ok_w, btn_y, ok_w, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - cancel_w, btn_y, cancel_w, 34.0);
+    CityPickerLayout {
+        close_rc,
+        input_rc,
+        search_btn_rc,
+        auto_btn_rc,
+        list_rc,
+        cancel_rc,
+        ok_rc,
+    }
+}
+
+fn default_popular_cities() -> Vec<(String, String, String)> {
+    if do_core::i18n::is_en() {
+        vec![
+            ("geo:51.5074,-0.1278", "London", "United Kingdom"),
+            ("geo:40.7128,-74.0060", "New York", "United States"),
+            ("geo:34.0522,-118.2437", "Los Angeles", "United States"),
+            ("geo:35.6762,139.6503", "Tokyo", "Japan"),
+            ("geo:1.3521,103.8198", "Singapore", "Singapore"),
+            ("geo:-33.8688,151.2093", "Sydney", "Australia"),
+            ("geo:48.8566,2.3522", "Paris", "France"),
+            ("geo:52.5200,13.4050", "Berlin", "Germany"),
+            ("geo:37.5665,126.9780", "Seoul", "South Korea"),
+            ("geo:43.6532,-79.3832", "Toronto", "Canada"),
+        ]
+    } else {
+        vec![
+            ("101010100", "北京", "北京"),
+            ("101020100", "上海", "上海"),
+            ("101280101", "广州", "广东"),
+            ("101280601", "深圳", "广东"),
+            ("101210101", "杭州", "浙江"),
+            ("101270101", "成都", "四川"),
+            ("101200101", "武汉", "湖北"),
+            ("101190101", "南京", "江苏"),
+            ("101110101", "西安", "陕西"),
+            ("101040100", "重庆", "重庆"),
+            ("101190401", "苏州", "江苏"),
+            ("101030100", "天津", "天津"),
+        ]
+    }
+    .into_iter()
+    .map(|(c, n, r)| (c.to_string(), n.to_string(), r.to_string()))
+    .collect()
+}
+
+struct CityPickerState {
+    hwnd: HWND,
+    edit: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    edit_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    current_city: String,
+    current_code: String,
+    auto_locate: bool,
+    items: Vec<(String, String, String)>,
+    selected_idx: Option<usize>,
+    scroll_y: f32,
+    max_scroll: f32,
+    searched: bool,
+    searching: bool,
+    last_query: String,
+    search_seq: u64,
+    pending_results: Arc<parking_lot::Mutex<Option<(u64, String, Vec<(String, String, String)>)>>>,
+    hover_id: String,
+    dragging: Option<(i32, i32, i32, i32)>,
+    result: Option<PickedWeatherLocation>,
+    done: bool,
+}
+
+fn start_city_picker_search(st: &mut CityPickerState) {
+    let q = get_edit_text(st.edit).trim().to_string();
+    st.search_seq = st.search_seq.wrapping_add(1);
+    let seq = st.search_seq;
+    st.last_query = q.clone();
+    st.scroll_y = 0.0;
+    if q.is_empty() {
+        st.searching = false;
+        st.searched = false;
+        st.items = default_popular_cities();
+        st.selected_idx = st.items.iter().position(|(c, _, _)| *c == st.current_code);
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(st.hwnd, None, false);
+        }
+        return;
+    }
+    st.searching = true;
+    st.searched = true;
+    let slot = st.pending_results.clone();
+    let hwnd_raw = st.hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let matches = do_services::weather::search_locations(&q);
+        *slot.lock() = Some((seq, q, matches));
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut _);
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+                let _ = PostMessageW(hwnd, WM_CITY_SEARCH_DONE, WPARAM(0), LPARAM(0));
+            }
+        }
+    });
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(st.hwnd, None, false);
+    }
+}
+
+pub fn pick_weather_location(
+    current_city: &str,
+    current_code: &str,
+    auto_locate: bool,
+) -> Option<PickedWeatherLocation> {
+    use crate::d2d::{effective_scale, global_palette, HwndSurface};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerCityPickerD2DDlg");
+        let wc = WNDCLASSW {
+            style: windows::Win32::UI::WindowsAndMessaging::CS_DBLCLKS,
+            lpfnWndProc: Some(city_picker_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let pal = global_palette();
+        let width_dip = 540.0f32;
+        let height_dip = 476.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+        let x = (sw - w) / 2;
+        let y = (sh - h) / 2;
+
+        let edit_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(pal.panel_sub.to_colorref()));
+        let default_items = default_popular_cities();
+        let sel = default_items.iter().position(|(c, _, _)| *c == current_code);
+
+        let mut st = Box::new(CityPickerState {
+            hwnd: HWND::default(),
+            edit: HWND::default(),
+            surface: None,
+            pal,
+            edit_brush,
+            current_city: current_city.to_string(),
+            current_code: current_code.to_string(),
+            auto_locate,
+            items: default_items,
+            selected_idx: sel,
+            scroll_y: 0.0,
+            max_scroll: 0.0,
+            searched: false,
+            searching: false,
+            last_query: String::new(),
+            search_seq: 0,
+            pending_results: Arc::new(parking_lot::Mutex::new(None)),
+            hover_id: String::new(),
+            dragging: None,
+            result: None,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut CityPickerState;
+
+        let title = tr("搜索并选择城市 / 县区", "Search & Select City / County");
+        let tw = to_wide(title);
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(tw.as_ptr()),
+            WS_POPUP | WS_CLIPCHILDREN,
+            x,
+            y,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok()?;
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let sc = effective_scale(hwnd).max(0.5);
+        let real_w = ((width_dip * sc).round() as i32).min(sw - 32);
+        let real_h = ((height_dip * sc).round() as i32).min(sh - 32);
+        if real_w != w || real_h != h {
+            let rx = (sw - real_w) / 2;
+            let ry = (sh - real_h) / 2;
+            let _ = MoveWindow(hwnd, rx, ry, real_w, real_h, false);
+        }
+
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let cw = (crc.right as f32) / sc;
+        let ch = (crc.bottom as f32) / sc;
+        let lay = city_picker_layout(cw, ch);
+        let font = create_ui_font((14.5 * sc).round() as i32, false);
+        let edit_cls = to_wide("EDIT");
+        let edit_style = WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+        let h_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(to_wide("").as_ptr()),
+            edit_style,
+            ((lay.input_rc.x + 12.0) * sc).round() as i32,
+            ((lay.input_rc.y + 9.0) * sc).round() as i32,
+            ((lay.input_rc.w - 24.0) * sc).round() as i32,
+            ((lay.input_rc.h - 18.0) * sc).round() as i32,
+            hwnd,
+            HMENU(201 as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_edit, font);
+        let cue = to_wide(tr(
+            "输入地级市、县、区或镇（如：海淀、阳朔、昆山）",
+            "Type city, county, or district (e.g. Tokyo, London)",
+        ));
+        SendMessageW(h_edit, 0x1501, WPARAM(1), LPARAM(cue.as_ptr() as isize));
+        st.edit = h_edit;
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        let _ = SetFocus(h_edit);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x0D {
+                start_city_picker_search(&mut st);
+                continue;
+            }
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(st.edit_brush);
+        st.result
+    }
+}
+
+fn paint_city_picker_dialog(st: &mut CityPickerState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(st.hwnd, &mut crc);
+    }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+    let lay = city_picker_layout(w, h);
+
+    // Outer border
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+
+    // Title bar
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    p.draw_text(
+        tr("搜索并选择城市 / 县区", "Search & Select City / County"),
+        32.0,
+        10.0,
+        240.0,
+        26.0,
+        14.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Current badge in header
+    let cur_disp = if st.current_city.trim().is_empty() {
+        tr("自动定位", "Auto-locate").to_string()
+    } else if st.auto_locate {
+        format!("{}{}", tr("自动 · ", "Auto · "), st.current_city)
+    } else {
+        format!("{}{}", tr("当前 · ", "Current · "), st.current_city)
+    };
+    let badge_w = ((cur_disp.chars().count() as f32) * 10.0 + 24.0).clamp(76.0, 180.0);
+    let badge_x = lay.close_rc.x - 10.0 - badge_w;
+    p.fill_rounded_rect(badge_x, 12.0, badge_w, 22.0, 11.0, pal.accent.with_alpha(30));
+    p.draw_text(
+        &cur_disp,
+        badge_x + 6.0,
+        12.0,
+        badge_w - 12.0,
+        22.0,
+        10.5,
+        FontWeight::SemiBold,
+        pal.accent_text,
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    if st.hover_id == "close" {
+        p.fill_rounded_rect(lay.close_rc.x, lay.close_rc.y, lay.close_rc.w, lay.close_rc.h, 7.0, pal.panel_sub);
+    }
+    p.draw_text(
+        "×",
+        lay.close_rc.x,
+        lay.close_rc.y - 1.0,
+        lay.close_rc.w,
+        lay.close_rc.h,
+        16.0,
+        FontWeight::Normal,
+        if st.hover_id == "close" { pal.text } else { pal.text_sub },
+        TextAlign::Center,
+        true,
+        false,
+    );
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+
+    // Step-by-step guidance line
+    p.draw_text(
+        tr(
+            "第 1 步：输入城市/县/区并点击「搜索」（或按 Enter）  →  第 2 步：点击下方结果选中",
+            "Step 1: Type city/county & click Search (or Enter)  →  Step 2: Click a result below",
+        ),
+        20.0,
+        52.0,
+        w - 40.0,
+        20.0,
+        11.0,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // Input frame
+    p.fill_rounded_rect(lay.input_rc.x, lay.input_rc.y, lay.input_rc.w, lay.input_rc.h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(
+        lay.input_rc.x,
+        lay.input_rc.y,
+        lay.input_rc.w,
+        lay.input_rc.h,
+        8.0,
+        pal.accent.with_alpha(190),
+        1.5,
+        false,
+    );
+
+    // Search button (primary)
+    let search_bg = if st.searching {
+        pal.accent.with_alpha(160)
+    } else if st.hover_id == "search" {
+        pal.accent.with_alpha(230)
+    } else {
+        pal.accent
+    };
+    p.fill_rounded_rect(lay.search_btn_rc.x, lay.search_btn_rc.y, lay.search_btn_rc.w, lay.search_btn_rc.h, 8.0, search_bg);
+    p.draw_text(
+        if st.searching { tr("搜索中…", "Searching…") } else { tr("搜索", "Search") },
+        lay.search_btn_rc.x,
+        lay.search_btn_rc.y,
+        lay.search_btn_rc.w,
+        lay.search_btn_rc.h,
+        12.0,
+        FontWeight::SemiBold,
+        Rgba::rgb(255, 255, 255),
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    // Auto-locate button (secondary)
+    let auto_bg = if st.hover_id == "auto" {
+        pal.accent.with_alpha(38)
+    } else {
+        pal.panel_sub
+    };
+    p.fill_rounded_rect(lay.auto_btn_rc.x, lay.auto_btn_rc.y, lay.auto_btn_rc.w, lay.auto_btn_rc.h, 8.0, auto_bg);
+    p.stroke_rounded_rect(
+        lay.auto_btn_rc.x,
+        lay.auto_btn_rc.y,
+        lay.auto_btn_rc.w,
+        lay.auto_btn_rc.h,
+        8.0,
+        if st.hover_id == "auto" { pal.accent } else { pal.panel_border },
+        1.0,
+        false,
+    );
+    p.draw_text(
+        tr("自动定位", "Auto-locate"),
+        lay.auto_btn_rc.x,
+        lay.auto_btn_rc.y,
+        lay.auto_btn_rc.w,
+        lay.auto_btn_rc.h,
+        12.0,
+        FontWeight::SemiBold,
+        if st.hover_id == "auto" { pal.accent_text } else { pal.text },
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    // List header caption
+    let cap_text = if st.searching {
+        format!("{}{}{}", tr("正在联网搜索「", "Searching for \""), st.last_query, tr("」…", "\"…"))
+    } else if !st.searched {
+        tr(
+            "常用城市（可直接点击选中，或在上方搜索全国市/县/区）",
+            "Popular cities (click to select, or search any city above)",
+        )
+        .to_string()
+    } else if st.items.is_empty() {
+        format!(
+            "{}{}{}",
+            tr("未找到「", "No results for \""),
+            st.last_query,
+            tr("」，请尝试输入简短地名（如：海淀、阳朔、深圳）", "\". Try a shorter name.")
+        )
+    } else {
+        format!(
+            "{} {} {}",
+            tr("找到", "Found"),
+            st.items.len(),
+            tr("个匹配地区，请点击选中（双击可直接确认）：", "matches — click to select (double-click to apply):")
+        )
+    };
+    p.draw_text(
+        &cap_text,
+        20.0,
+        124.0,
+        w - 40.0,
+        20.0,
+        11.0,
+        FontWeight::Normal,
+        if st.searched && !st.searching && st.items.is_empty() {
+            Rgba::rgb(0xD9, 0x77, 0x06)
+        } else {
+            pal.text_sub
+        },
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    // List container
+    let lrc = lay.list_rc;
+    p.fill_rounded_rect(lrc.x, lrc.y, lrc.w, lrc.h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(lrc.x, lrc.y, lrc.w, lrc.h, 8.0, pal.panel_border, 1.0, false);
+
+    let row_h = 40.0f32;
+    let row_gap = 4.0f32;
+    let step = row_h + row_gap;
+    let pad_in = 8.0f32;
+    let content_h = if st.items.is_empty() {
+        0.0
+    } else {
+        st.items.len() as f32 * step - row_gap + pad_in * 2.0
+    };
+    st.max_scroll = (content_h - lrc.h).max(0.0);
+    st.scroll_y = st.scroll_y.clamp(0.0, st.max_scroll);
+    let inner_w = lrc.w - pad_in * 2.0 - if st.max_scroll > 1.0 { 10.0 } else { 0.0 };
+
+    if st.items.is_empty() && !st.searching {
+        p.draw_text(
+            tr(
+                "暂无匹配结果\n试试输入更短的关键词，例如「北京」「海淀」「昆山」",
+                "No matches\nTry a shorter keyword such as \"London\" or \"Tokyo\"",
+            ),
+            lrc.x + 20.0,
+            lrc.y + lrc.h * 0.36,
+            lrc.w - 40.0,
+            56.0,
+            12.0,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Center,
+            false,
+            true,
+        );
+    } else {
+        p.push_clip(lrc.x + 1.0, lrc.y + 1.0, lrc.w - 2.0, lrc.h - 2.0);
+        for (i, (code, city, region)) in st.items.iter().enumerate() {
+            let ry = lrc.y + pad_in + (i as f32) * step - st.scroll_y;
+            if ry + row_h < lrc.y || ry > lrc.y + lrc.h {
+                continue;
+            }
+            let rrc = RectF::new(lrc.x + pad_in, ry, inner_w, row_h);
+            let is_sel = st.selected_idx == Some(i);
+            let is_hov = st.hover_id == format!("item_{i}");
+            if is_sel {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(40));
+                p.stroke_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(170), 1.0, false);
+                p.fill_rounded_rect(rrc.x + 3.0, rrc.y + 8.0, 3.0, rrc.h - 16.0, 1.5, pal.accent);
+            } else if is_hov {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(20));
+                p.stroke_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.panel_border, 1.0, false);
+            }
+
+            let title_x = rrc.x + 14.0;
+            let right_reserve = if is_sel { 154.0 } else { 90.0 };
+            let text_w = (rrc.w - 22.0 - right_reserve).max(80.0);
+            p.draw_text(
+                city,
+                title_x,
+                rrc.y + 4.0,
+                text_w,
+                18.0,
+                12.5,
+                if is_sel { FontWeight::Bold } else { FontWeight::SemiBold },
+                pal.text,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            let sub_txt = if region.is_empty() { code.as_str() } else { region.as_str() };
+            p.draw_text(
+                sub_txt,
+                title_x,
+                rrc.y + 21.0,
+                text_w,
+                15.0,
+                10.5,
+                FontWeight::Normal,
+                pal.text_sub,
+                TextAlign::Left,
+                true,
+                false,
+            );
+
+            // Source badge
+            let is_geo = code.starts_with("geo:");
+            let src_lbl = if is_geo {
+                tr("县区·全球", "County/Geo")
+            } else {
+                tr("国内气象", "CN CMA")
+            };
+            let badge_col = if is_geo {
+                Rgba::rgb(0x25, 0x63, 0xEB)
+            } else {
+                Rgba::rgb(0x16, 0xA3, 0x4A)
+            };
+            let bx = rrc.x + rrc.w - if is_sel { 148.0 } else { 82.0 };
+            let bw = 72.0;
+            p.fill_rounded_rect(bx, rrc.y + 10.0, bw, 20.0, 4.0, badge_col.with_alpha(28));
+            p.draw_text(
+                src_lbl,
+                bx,
+                rrc.y + 10.0,
+                bw,
+                20.0,
+                9.5,
+                FontWeight::SemiBold,
+                badge_col,
+                TextAlign::Center,
+                true,
+                false,
+            );
+
+            if is_sel {
+                p.draw_text(
+                    tr("✓ 已选中", "✓ Selected"),
+                    rrc.x + rrc.w - 72.0,
+                    rrc.y,
+                    64.0,
+                    rrc.h,
+                    10.5,
+                    FontWeight::SemiBold,
+                    pal.accent_text,
+                    TextAlign::Right,
+                    true,
+                    false,
+                );
+            }
+        }
+        p.pop_clip();
+
+        // Thin scrollbar indicator
+        if st.max_scroll > 1.0 {
+            let track_x = lrc.x + lrc.w - 7.0;
+            let track_y = lrc.y + 6.0;
+            let track_h = lrc.h - 12.0;
+            p.fill_rounded_rect(track_x, track_y, 4.0, track_h, 2.0, pal.panel_border.with_alpha(70));
+            let thumb_h = ((lrc.h / content_h.max(1.0)) * track_h).clamp(24.0, track_h);
+            let ratio = (st.scroll_y / st.max_scroll).clamp(0.0, 1.0);
+            let thumb_y = track_y + ratio * (track_h - thumb_h).max(0.0);
+            p.fill_rounded_rect(track_x, thumb_y, 4.0, thumb_h, 2.0, pal.text_sub.with_alpha(150));
+        }
+    }
+
+    // Bottom hint & action buttons
+    p.draw_text(
+        tr("双击列表项可直接确认 · Esc 取消", "Double-click an item to apply · Esc to cancel"),
+        20.0,
+        lay.ok_rc.y,
+        lay.cancel_rc.x - 28.0,
+        lay.ok_rc.h,
+        11.0,
+        FontWeight::Normal,
+        pal.text_sub.with_alpha(190),
+        TextAlign::Left,
+        true,
+        false,
+    );
+
+    let cancel_bg = if st.hover_id == "cancel" {
+        pal.panel_border.with_alpha(120)
+    } else {
+        pal.panel_sub
+    };
+    p.fill_rounded_rect(lay.cancel_rc.x, lay.cancel_rc.y, lay.cancel_rc.w, lay.cancel_rc.h, 8.0, cancel_bg);
+    p.stroke_rounded_rect(lay.cancel_rc.x, lay.cancel_rc.y, lay.cancel_rc.w, lay.cancel_rc.h, 8.0, pal.panel_border, 1.0, false);
+    p.draw_text(
+        tr("取消", "Cancel"),
+        lay.cancel_rc.x,
+        lay.cancel_rc.y,
+        lay.cancel_rc.w,
+        lay.cancel_rc.h,
+        12.0,
+        FontWeight::Normal,
+        pal.text,
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    let sel_city = st.selected_idx.and_then(|i| st.items.get(i)).map(|(_, c, _)| c.as_str());
+    let has_sel = sel_city.is_some();
+    let ok_lbl = match sel_city {
+        Some(name) => format!("{}{}{}", tr("确认使用「", "Use \""), name, tr("」", "\"")),
+        None => tr("请先选择地区", "Select a Location").to_string(),
+    };
+    let ok_bg = if !has_sel {
+        pal.panel_border.with_alpha(110)
+    } else if st.hover_id == "ok" {
+        pal.accent.with_alpha(230)
+    } else {
+        pal.accent
+    };
+    p.fill_rounded_rect(lay.ok_rc.x, lay.ok_rc.y, lay.ok_rc.w, lay.ok_rc.h, 8.0, ok_bg);
+    p.draw_text(
+        &ok_lbl,
+        lay.ok_rc.x + 8.0,
+        lay.ok_rc.y,
+        lay.ok_rc.w - 16.0,
+        lay.ok_rc.h,
+        12.0,
+        FontWeight::SemiBold,
+        if has_sel { Rgba::rgb(255, 255, 255) } else { pal.text_sub },
+        TextAlign::Center,
+        true,
+        false,
+    );
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+fn hit_test_city_picker(st: &CityPickerState, w: f32, h: f32, mx: f32, my: f32) -> String {
+    let lay = city_picker_layout(w, h);
+    if lay.close_rc.contains(mx, my) {
+        return "close".to_string();
+    }
+    if lay.search_btn_rc.contains(mx, my) {
+        return "search".to_string();
+    }
+    if lay.auto_btn_rc.contains(mx, my) {
+        return "auto".to_string();
+    }
+    if lay.cancel_rc.contains(mx, my) {
+        return "cancel".to_string();
+    }
+    if lay.ok_rc.contains(mx, my) {
+        return "ok".to_string();
+    }
+    if lay.list_rc.contains(mx, my) {
+        let pad_in = 8.0f32;
+        let step = 44.0f32;
+        let rel_y = my - lay.list_rc.y - pad_in + st.scroll_y;
+        if rel_y >= 0.0 {
+            let idx = (rel_y / step) as usize;
+            let in_row = rel_y - (idx as f32) * step;
+            if idx < st.items.len() && in_row <= 40.0 {
+                return format!("item_{idx}");
+            }
+        }
+    }
+    String::new()
+}
+
+unsafe extern "system" fn city_picker_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC, PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetCursorPos, GetWindowRect, LoadCursorW, SetCursor, IDC_HAND,
+        WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut CityPickerState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_city_picker_dialog(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.text.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.panel_sub.to_colorref()));
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            WM_CITY_SEARCH_DONE => {
+                if let Some((seq, _q, matches)) = st.pending_results.lock().take() {
+                    if seq == st.search_seq {
+                        st.searching = false;
+                        st.items = matches;
+                        st.scroll_y = 0.0;
+                        st.selected_idx = if st.items.is_empty() { None } else { Some(0) };
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_SETCURSOR => {
+                if (lparam.0 & 0xFFFF) == 1 && !st.hover_id.is_empty() {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(cur);
+                        return LRESULT(1);
+                    }
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+                if st.max_scroll > 0.0 {
+                    st.scroll_y = (st.scroll_y - delta * 56.0).clamp(0.0, st.max_scroll);
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wl + (pt.x - sx),
+                        wt + (pt.y - sy),
+                        0,
+                        0,
+                        SWP_NOSIZE
+                            | SWP_NOACTIVATE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
+                    return LRESULT(0);
+                }
+                let mut crc = windows::Win32::Foundation::RECT::default();
+                let _ = GetClientRect(hwnd, &mut crc);
+                let next_hover = hit_test_city_picker(st, crc.right as f32 / sc, crc.bottom as f32 / sc, mx, my);
+                if next_hover != st.hover_id {
+                    st.hover_id = next_hover;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                let mut crc = windows::Win32::Foundation::RECT::default();
+                let _ = GetClientRect(hwnd, &mut crc);
+                let cw = crc.right as f32 / sc;
+                let ch = crc.bottom as f32 / sc;
+                let lay = city_picker_layout(cw, ch);
+                let hit = hit_test_city_picker(st, cw, ch, mx, my);
+                match hit.as_str() {
+                    "close" | "cancel" => {
+                        st.done = true;
+                    }
+                    "search" => {
+                        if !st.searching {
+                            start_city_picker_search(st);
+                        }
+                    }
+                    "auto" => {
+                        st.result = Some(PickedWeatherLocation::AutoLocate);
+                        st.done = true;
+                    }
+                    "ok" => {
+                        if let Some(idx) = st.selected_idx {
+                            if let Some((code, city, region)) = st.items.get(idx).cloned() {
+                                st.result = Some(PickedWeatherLocation::Manual {
+                                    code,
+                                    city,
+                                    region,
+                                });
+                                st.done = true;
+                            }
+                        }
+                    }
+                    other if other.starts_with("item_") => {
+                        if let Ok(idx) = other[5..].parse::<usize>() {
+                            if idx < st.items.len() {
+                                st.selected_idx = Some(idx);
+                                let _ = InvalidateRect(hwnd, None, false);
+                            }
+                        }
+                    }
+                    _ => {
+                        if lay.input_rc.contains(mx, my) {
+                            let _ = SetFocus(st.edit);
+                        } else if my < 44.0 {
+                            let mut wrc = windows::Win32::Foundation::RECT::default();
+                            let _ = GetWindowRect(hwnd, &mut wrc);
+                            let mut pt = windows::Win32::Foundation::POINT::default();
+                            let _ = GetCursorPos(&mut pt);
+                            st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                            SetCapture(hwnd);
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDBLCLK => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                let mut crc = windows::Win32::Foundation::RECT::default();
+                let _ = GetClientRect(hwnd, &mut crc);
+                let hit = hit_test_city_picker(st, crc.right as f32 / sc, crc.bottom as f32 / sc, mx, my);
+                if let Some(rest) = hit.strip_prefix("item_") {
+                    if let Ok(idx) = rest.parse::<usize>() {
+                        if let Some((code, city, region)) = st.items.get(idx).cloned() {
+                            st.result = Some(PickedWeatherLocation::Manual {
+                                code,
+                                city,
+                                region,
+                            });
+                            st.done = true;
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}

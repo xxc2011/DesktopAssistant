@@ -117,12 +117,17 @@ def upload_virustotal() -> bool:
     return upload_virustotal_file(EXE_PATH)
 
 
-def r2_put_object(token: str, key: str, data: bytes) -> bool:
+def r2_put_object(
+    token: str,
+    key: str,
+    data: bytes,
+    cache_control: str = "public, max-age=3600",
+) -> bool:
     url = (
         f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}"
         f"/r2/buckets/{CF_R2_BUCKET}/objects/{key}"
     )
-    print(f"[R2] Uploading {len(data):,} bytes -> r2://{CF_R2_BUCKET}/{key} ...")
+    print(f"[R2] Uploading {len(data):,} bytes -> r2://{CF_R2_BUCKET}/{key} (Cache-Control: {cache_control}) ...")
     req = urllib.request.Request(
         url,
         data=data,
@@ -130,6 +135,7 @@ def r2_put_object(token: str, key: str, data: bytes) -> bool:
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/vnd.microsoft.portable-executable",
+            "Cache-Control": cache_control,
         },
     )
     try:
@@ -206,11 +212,19 @@ def upload_r2() -> bool:
         return False
 
     data = EXE_PATH.read_bytes()
-    ok = r2_put_object(token, CF_R2_KEY, data)
+    ok = r2_put_object(token, CF_R2_KEY, data, cache_control="public, max-age=3600")
     ver = read_workspace_version()
     if ver:
         ver_key = f"DesktopAssistant{ver}.exe"
-        ok = r2_put_object(token, ver_key, data) and ok
+        ok = (
+            r2_put_object(
+                token,
+                ver_key,
+                data,
+                cache_control="public, max-age=31536000, immutable",
+            )
+            and ok
+        )
     r2_prune_old_exes(token, CF_R2_MAX_EXE_COUNT)
     return ok
 

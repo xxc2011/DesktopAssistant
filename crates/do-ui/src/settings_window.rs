@@ -52,6 +52,12 @@ enum SettingsAsyncResult {
         ntp: do_core::config::NtpCfg,
         status: String,
     },
+    WeatherLocate {
+        city_code: String,
+        city: String,
+        auto_locate: bool,
+        status: String,
+    },
 }
 
 const TABS: &[&str] = &[
@@ -186,8 +192,6 @@ struct SettingsState {
     sel_pin_box_idx: usize,
     sel_pin_item_idx: usize,
     sel_reminder_idx: usize,
-    city_query: String,
-    city_matches: Vec<(String, String, String)>,
     drives: Vec<DriveOption>,
     drives_refreshed_note: String,
     sr_excl_scroll: usize,
@@ -277,11 +281,6 @@ pub fn show_settings_window(
             sel_cat_idx: 0,
             sel_pin_box_idx: 0,
             sel_pin_item_idx: 0,
-            city_query: initial_cfg.weather.city.clone(),
-            city_matches: weather::search_cities(&initial_cfg.weather.city)
-                .into_iter()
-                .map(|(c, n, p)| (c.to_string(), n.to_string(), p.to_string()))
-                .collect(),
             drives: engine::list_drives(),
             drives_refreshed_note: String::new(),
             sr_excl_scroll: 0,
@@ -434,6 +433,14 @@ unsafe extern "system" fn settings_wnd_proc(
                     }
                     SettingsAsyncResult::NtpSync { ntp, status } => {
                         st.cfg.ntp = ntp;
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::WeatherLocate { city_code, city, auto_locate, status } => {
+                        if !city_code.is_empty() {
+                            st.cfg.weather.city_code = city_code;
+                            st.cfg.weather.city = city;
+                            st.cfg.weather.auto_locate = auto_locate;
+                        }
                         st.status_msg = status;
                     }
                 }
@@ -1860,37 +1867,35 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
         "dt_lunar" => st.cfg.datetime.show_lunar = !st.cfg.datetime.show_lunar,
         "dt_show_wea" => st.cfg.datetime.show_weather = !st.cfg.datetime.show_weather,
         "w_city_search" => {
-            if let Some(q) = dialogs::prompt_input(
-                tr("搜索城市 / 县区", "Search City / County / District"),
-                tr(
-                    "输入地级市、县、区或镇名称（如：海淀、阳朔、昆山、深圳）：",
-                    "Enter city, county, or district name:",
-                ),
-                &st.city_query,
-                false,
+            if let Some(picked) = dialogs::pick_weather_location(
+                &st.cfg.weather.city,
+                &st.cfg.weather.city_code,
+                st.cfg.weather.auto_locate,
             ) {
-                st.city_query = q.clone();
-                st.city_matches = weather::search_locations(&q);
-                if st.city_matches.is_empty() {
-                    st.status_msg = tr("未找到匹配地区，请尝试简化名称或检查网络。", "No matching location found.").to_string();
-                } else {
-                    st.status_msg = format!("{} {}", tr("已找到地区数：", "Locations found:"), st.city_matches.len());
+                match picked {
+                    dialogs::PickedWeatherLocation::Manual { code, city, region } => {
+                        st.cfg.weather.auto_locate = false;
+                        st.cfg.weather.city_code = code.clone();
+                        st.cfg.weather.city = city.clone();
+                        st.status_msg = if region.is_empty() {
+                            format!("{}{} ({})", t("已选择城市："), city, tr("点击「保存」生效", "Click Save to apply"))
+                        } else {
+                            format!("{}{} · {} ({})", t("已选择城市："), city, region, tr("点击「保存」生效", "Click Save to apply"))
+                        };
+                    }
+                    dialogs::PickedWeatherLocation::AutoLocate => {
+                        start_weather_auto_locate(st);
+                    }
                 }
             }
+        }
+        "w_auto_locate" => {
+            start_weather_auto_locate(st);
         }
         "w_refresh_cycle" => {
             let opts = [1.0, 2.0, 3.0, 6.0, 12.0, 24.0];
             let p = opts.iter().position(|&v| (v - st.cfg.weather.refresh_hours).abs() < 0.1).unwrap_or(2);
             st.cfg.weather.refresh_hours = opts[(p + 1) % opts.len()];
-        }
-        other if other.starts_with("city_pick_") => {
-            if let Ok(i) = other[10..].parse::<usize>() {
-                if let Some((code, city, _prov)) = st.city_matches.get(i).cloned() {
-                    st.cfg.weather.city_code = code.clone();
-                    st.cfg.weather.city = city.clone();
-                    st.status_msg = format!("{}{} ({})", t("已选择城市："), city, code);
-                }
-            }
         }
         // Tab 9: Monitor
         "m_enabled" => st.cfg.monitor.enabled = !st.cfg.monitor.enabled,
@@ -3719,6 +3724,56 @@ fn draw_tab_notes(p: &Painter, st: &mut SettingsState, lx: f32, _rx: f32, y0: f3
     slider_row(p, st, "note_max", t("桌面最多显示便条张数"), nm as f64, 1.0, 10.0, &format!("{} {}", nm, t("张")), lx, &mut ly, cw);
 }
 
+fn start_weather_auto_locate(st: &mut SettingsState) {
+    if st.async_busy {
+        return;
+    }
+    st.cfg.weather.auto_locate = true;
+    st.async_busy = true;
+    st.status_msg = tr("正在通过网络自动定位当前城市…", "Auto-detecting current city…").to_string();
+    let q = st.async_results.clone();
+    let hwnd_raw = st.hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let res = match weather::auto_detect_location() {
+            Some(loc) => SettingsAsyncResult::WeatherLocate {
+                city_code: loc.city_code.clone(),
+                city: loc.city.clone(),
+                auto_locate: true,
+                status: if loc.region.is_empty() {
+                    format!(
+                        "{}{} ({})",
+                        tr("已自动定位：", "Auto-located: "),
+                        loc.city,
+                        tr("点击「保存」生效", "Click Save to apply")
+                    )
+                } else {
+                    format!(
+                        "{}{} · {} ({})",
+                        tr("已自动定位：", "Auto-located: "),
+                        loc.city,
+                        loc.region,
+                        tr("点击「保存」生效", "Click Save to apply")
+                    )
+                },
+            },
+            None => SettingsAsyncResult::WeatherLocate {
+                city_code: String::new(),
+                city: String::new(),
+                auto_locate: true,
+                status: tr(
+                    "自动定位失败，请检查网络或点击「搜索并切换城市…」手动指定",
+                    "Auto-location failed. Check network or pick a city manually.",
+                )
+                .to_string(),
+            },
+        };
+        q.lock().push(res);
+        unsafe {
+            let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
 fn draw_tab_datetime(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {
     let mut ly = y0;
     let mut ry = y0;
@@ -3760,26 +3815,114 @@ fn draw_tab_datetime(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: 
     checkbox_row(p, st, "w_wea_enabled", t("启用天气数据"), st.cfg.weather.enabled, rx, &mut ry, cw);
     checkbox_row(p, st, "dt_lunar", t("显示农历与节气"), st.cfg.datetime.show_lunar, rx, &mut ry, cw);
     checkbox_row(p, st, "dt_show_wea", t("显示 7 天天气条"), st.cfg.datetime.show_weather, rx, &mut ry, cw);
-    button_rect(p, st, "w_city_search", &format!("{}{} — {}", tr("当前地区：", "Location: "), st.cfg.weather.city, tr("点击搜索市/县/区", "Search City/County")), false, rx, ry, cw, 28.0);
-    ry += 34.0;
-    for (i, (code, city, prov)) in st.city_matches.clone().iter().take(6).enumerate() {
-        let rc = RectF::new(rx, ry, cw, 22.0);
-        if *code == st.cfg.weather.city_code {
-            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 4.0, pal.accent.with_alpha(40));
-        }
-        let tag = if code.starts_with("geo:") { tr("县区/全球", "County/Geo") } else { code.as_str() };
-        p.draw_text(&format!("{} · {} ({})", city, prov, tag), rc.x + 8.0, rc.y, rc.w - 16.0, 22.0, 11.0, FontWeight::Normal, pal.text_body, TextAlign::Left, true, false);
-        st.hits.push((HitControl::Click(format!("city_pick_{}", i)), rc));
-        ry += 24.0;
-    }
-    ry += 6.0;
-    button_rect(p, st, "w_refresh_cycle", &format!("{}{} {} ▾", t("天气预报更新间隔："), st.cfg.weather.refresh_hours as i32, t("小时")), false, rx, ry, 210.0, 28.0);
+    ry += 4.0;
+
+    // Current weather location status card
+    let card_h = 64.0;
+    p.fill_rounded_rect(rx, ry, cw, card_h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(rx, ry, cw, card_h, 8.0, pal.panel_border, 1.0, false);
+    let is_auto = st.cfg.weather.auto_locate;
+    let badge_lbl = if is_auto {
+        tr("自动定位", "Auto")
+    } else {
+        tr("手动指定", "Manual")
+    };
+    let badge_w = if i18n::is_en() { 58.0 } else { 62.0 };
+    let badge_bg = if is_auto {
+        pal.accent.with_alpha(38)
+    } else {
+        pal.panel_border.with_alpha(110)
+    };
+    let badge_fg = if is_auto { pal.accent_text } else { pal.text_body };
+    p.fill_rounded_rect(rx + 12.0, ry + 11.0, badge_w, 20.0, 5.0, badge_bg);
+    p.draw_text(badge_lbl, rx + 12.0, ry + 11.0, badge_w, 20.0, 10.5, FontWeight::SemiBold, badge_fg, TextAlign::Center, true, false);
+
+    let city_disp = if st.cfg.weather.city.trim().is_empty() {
+        tr("自动定位（保存后获取）", "Auto-detect (pending)").to_string()
+    } else {
+        st.cfg.weather.city.clone()
+    };
+    let src_tag = if st.cfg.weather.city_code.starts_with("geo:") {
+        tr("县区/全球", "County/Geo")
+    } else if st.cfg.weather.city_code.is_empty() {
+        tr("待定位", "Pending")
+    } else {
+        st.cfg.weather.city_code.as_str()
+    };
+    let tag_w = 78.0;
+    p.draw_text(
+        &city_disp,
+        rx + 20.0 + badge_w,
+        ry + 9.0,
+        (cw - badge_w - tag_w - 32.0).max(80.0),
+        24.0,
+        13.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    p.draw_text(src_tag, rx + cw - tag_w - 12.0, ry + 11.0, tag_w, 20.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Right, true, false);
+
+    let guide_txt = if is_auto {
+        tr(
+            "默认按网络自动定位；如需更换其他城市，请点击下方「搜索并切换城市」",
+            "Uses network auto-location. Click Search & Switch City below to override.",
+        )
+    } else {
+        tr(
+            "已固定为当前城市；可随时搜索切换，或点击「切换为自动定位」恢复",
+            "Pinned manually. Search to switch or restore auto-location anytime.",
+        )
+    };
+    p.draw_text(guide_txt, rx + 12.0, ry + 38.0, cw - 24.0, 18.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+    ry += card_h + 10.0;
+
+    // Prominent search + auto-locate action buttons
+    let btn_gap = 8.0;
+    let search_w = ((cw - btn_gap) * 0.58).round();
+    let auto_w = cw - btn_gap - search_w;
+    button_rect(
+        p,
+        st,
+        "w_city_search",
+        tr("搜索并切换城市…", "Search & Switch City…"),
+        true,
+        rx,
+        ry,
+        search_w,
+        30.0,
+    );
+    let auto_lbl = if st.async_busy && st.status_msg.contains("定位") {
+        tr("定位中…", "Locating…")
+    } else if is_auto {
+        tr("重新自动定位", "Re-locate Now")
+    } else {
+        tr("切换为自动定位", "Use Auto-Locate")
+    };
+    button_rect(p, st, "w_auto_locate", auto_lbl, false, rx + search_w + btn_gap, ry, auto_w, 30.0);
+    ry += 40.0;
+
+    let refresh_w = ((cw - btn_gap) * 0.60).round();
+    let unit_w = cw - btn_gap - refresh_w;
+    button_rect(
+        p,
+        st,
+        "w_refresh_cycle",
+        &format!("{}{} {} ▾", t("天气预报更新间隔："), st.cfg.weather.refresh_hours as i32, t("小时")),
+        false,
+        rx,
+        ry,
+        refresh_w,
+        28.0,
+    );
     let unit_lbl = if st.cfg.weather.temp_unit.eq_ignore_ascii_case("F") {
         tr("温度单位：°F ▾", "Temp Unit: °F ▾")
     } else {
         tr("温度单位：°C ▾", "Temp Unit: °C ▾")
     };
-    button_rect(p, st, "w_temp_unit", unit_lbl, false, rx + 218.0, ry, (cw - 218.0).max(110.0), 28.0);
+    button_rect(p, st, "w_temp_unit", unit_lbl, false, rx + refresh_w + btn_gap, ry, unit_w, 28.0);
 }
 
 fn draw_tab_monitor(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {

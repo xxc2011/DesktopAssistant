@@ -5358,3 +5358,1502 @@ unsafe extern "system" fn city_picker_wnd_proc(
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
+
+// =========================================================================
+// Wake-on-LAN D2D Dialogs (Device Editor / LAN Scanner Picker / Relay Setup)
+// =========================================================================
+
+fn create_d2d_edit(
+    parent: HWND,
+    id: usize,
+    initial: &str,
+    cue: &str,
+    rc: crate::overlay_widgets::RectF,
+    sc: f32,
+    font: HFONT,
+    multiline: bool,
+) -> HWND {
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let edit_cls = to_wide("EDIT");
+        let mut style = WS_CHILD
+            | WS_VISIBLE
+            | WS_TABSTOP
+            | if multiline {
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32,
+                )
+            } else {
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32)
+            };
+        if multiline {
+            style |= WS_VSCROLL;
+        }
+        let ex = ((rc.x + 10.0) * sc).round() as i32;
+        let ey = ((rc.y + if multiline { 6.0 } else { 7.0 }) * sc).round() as i32;
+        let ew = ((rc.w - 20.0) * sc).round().max(32.0) as i32;
+        let eh = ((rc.h - if multiline { 12.0 } else { 14.0 }) * sc).round().max(18.0) as i32;
+        let h_edit = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(to_wide(initial).as_ptr()),
+            style,
+            ex,
+            ey,
+            ew,
+            eh,
+            parent,
+            HMENU(id as *mut _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        set_font(h_edit, font);
+        if !cue.is_empty() && !multiline {
+            let cw = to_wide(cue);
+            SendMessageW(h_edit, 0x1501, WPARAM(1), LPARAM(cw.as_ptr() as isize));
+        }
+        h_edit
+    }
+}
+
+fn draw_d2d_input_frame(p: &crate::d2d::Painter, pal: &do_core::palette::Palette, rc: crate::overlay_widgets::RectF) {
+    p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, pal.panel_sub);
+    p.stroke_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, pal.panel_border, 1.0, false);
+}
+
+fn draw_d2d_chip(
+    p: &crate::d2d::Painter,
+    pal: &do_core::palette::Palette,
+    rc: crate::overlay_widgets::RectF,
+    label: &str,
+    active: bool,
+    hover: bool,
+) {
+    let bg = if active {
+        pal.accent
+    } else if hover {
+        pal.accent.with_alpha(30)
+    } else {
+        pal.panel_sub
+    };
+    p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, bg);
+    if !active {
+        p.stroke_rounded_rect(
+            rc.x,
+            rc.y,
+            rc.w,
+            rc.h,
+            6.0,
+            if hover { pal.accent } else { pal.panel_border },
+            1.0,
+            false,
+        );
+    }
+    p.draw_text(
+        label,
+        rc.x,
+        rc.y,
+        rc.w,
+        rc.h,
+        11.0,
+        if active {
+            crate::d2d::FontWeight::SemiBold
+        } else {
+            crate::d2d::FontWeight::Normal
+        },
+        if active {
+            do_core::palette::Rgba::rgb(255, 255, 255)
+        } else {
+            pal.text
+        },
+        crate::d2d::TextAlign::Center,
+        true,
+        false,
+    );
+}
+
+// --- 1. Edit / Add WoL Device Dialog ---
+
+struct WolEditState {
+    hwnd: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    edit_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    is_new: bool,
+    dev_id: String,
+    last_sched_date: String,
+    mode: String,
+    sched_enabled: bool,
+    sched_repeat: String,
+    edits: Vec<HWND>, // 0:name, 1:mac, 2:broadcast, 3:port, 4:check_host, 5:check_port, 6:sched_time, 7:group, 8:secure_on, 9:override_url
+    error_msg: String,
+    hover_id: String,
+    hits: Vec<(String, crate::overlay_widgets::RectF)>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    result: Option<do_core::config::WolDevice>,
+    done: bool,
+}
+
+fn wol_edit_field_rects(w: f32) -> [crate::overlay_widgets::RectF; 10] {
+    use crate::overlay_widgets::RectF;
+    let pad = 20.0;
+    let gap = 14.0;
+    let half = (w - pad * 2.0 - gap) * 0.5;
+    let lx = pad;
+    let rx = pad + half + gap;
+    let h = 32.0;
+    [
+        RectF::new(lx, 76.0, half, h),   // 0 name
+        RectF::new(rx, 76.0, half, h),   // 1 mac
+        RectF::new(lx, 134.0, half, h),  // 2 broadcast
+        RectF::new(rx, 134.0, half, h),  // 3 port
+        RectF::new(lx, 192.0, half, h),  // 4 check_host
+        RectF::new(rx, 192.0, half, h),  // 5 check_port
+        RectF::new(lx, 308.0, 120.0, h), // 6 sched_time
+        RectF::new(rx, 366.0, half, h),  // 7 group
+        RectF::new(lx, 366.0, half, h),  // 8 secure_on
+        RectF::new(lx, 424.0, w - pad * 2.0, h), // 9 override url / ssh
+    ]
+}
+
+pub fn edit_wol_device(
+    existing: Option<&do_core::config::WolDevice>,
+    default_broadcast: &str,
+) -> Option<do_core::config::WolDevice> {
+    use crate::d2d::{effective_scale, global_palette, HwndSurface};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
+    };
+
+    let base = existing.cloned().unwrap_or_else(|| {
+        let mut d = do_core::config::WolDevice::default();
+        if !default_broadcast.trim().is_empty() {
+            d.broadcast = default_broadcast.trim().to_string();
+        }
+        d.id = format!("wol_{}", chrono::Local::now().timestamp_millis());
+        d
+    });
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerWolEditD2DDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wol_edit_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let pal = global_palette();
+        let width_dip = 560.0f32;
+        let height_dip = 532.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+        let x = (sw - w) / 2;
+        let y = (sh - h) / 2;
+        let edit_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(pal.panel_sub.to_colorref()));
+
+        let mut st = Box::new(WolEditState {
+            hwnd: HWND::default(),
+            surface: None,
+            pal,
+            edit_brush,
+            is_new: existing.is_none(),
+            dev_id: base.id.clone(),
+            last_sched_date: base.last_sched_date.clone(),
+            mode: if base.mode.is_empty() {
+                "lan".to_string()
+            } else {
+                base.mode.clone()
+            },
+            sched_enabled: base.schedule_enabled,
+            sched_repeat: if base.schedule_repeat.is_empty() {
+                "workdays".to_string()
+            } else {
+                base.schedule_repeat.clone()
+            },
+            edits: Vec::new(),
+            error_msg: String::new(),
+            hover_id: String::new(),
+            hits: Vec::new(),
+            dragging: None,
+            result: None,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut WolEditState;
+
+        let title = if existing.is_some() {
+            tr("编辑唤醒设备", "Edit WoL Device")
+        } else {
+            tr("新增唤醒设备", "Add WoL Device")
+        };
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(to_wide(title).as_ptr()),
+            WS_POPUP | WS_CLIPCHILDREN,
+            x,
+            y,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok()?;
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let sc = effective_scale(hwnd).max(0.5);
+        let real_w = ((width_dip * sc).round() as i32).min(sw - 32);
+        let real_h = ((height_dip * sc).round() as i32).min(sh - 32);
+        if real_w != w || real_h != h {
+            let _ = MoveWindow(hwnd, (sw - real_w) / 2, (sh - real_h) / 2, real_w, real_h, false);
+        }
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let cw = (crc.right as f32) / sc;
+        let rects = wol_edit_field_rects(cw);
+        let font = create_ui_font((13.0 * sc).round() as i32, false);
+        let override_init = if base.mode == "ssh" {
+            base.ssh_target.as_str()
+        } else {
+            base.relay_url.as_str()
+        };
+        let specs = [
+            (base.name.as_str(), tr("如：家里台式机 / 群晖", "e.g. Home PC / NAS")),
+            (base.mac.as_str(), "AA:BB:CC:DD:EE:FF"),
+            (base.broadcast.as_str(), "255.255.255.255"),
+            (&base.port.to_string(), "9"),
+            (base.check_host.as_str(), tr("如：192.168.88.50 或 100.x.y.z", "IP or hostname")),
+            (&base.check_port.to_string(), "0 = Ping / 3389 = RDP"),
+            (base.schedule_time.as_str(), "08:50"),
+            (base.group.as_str(), tr("可选，如：家庭 / 办公", "Optional group")),
+            (base.secure_on.as_str(), tr("可选，6 字节密码", "Optional 6-byte password")),
+            (override_init, tr("可选：留空则使用全局中继 / SSH 地址", "Optional override URL or SSH target")),
+        ];
+        for (idx, (val, cue)) in specs.iter().enumerate() {
+            let e = create_d2d_edit(hwnd, 300 + idx, val, cue, rects[idx], sc, font, false);
+            st.edits.push(e);
+        }
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        if let Some(first) = st.edits.first() {
+            let _ = SetFocus(*first);
+        }
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(st.edit_brush);
+        st.result
+    }
+}
+
+fn collect_wol_edit_and_validate(st: &mut WolEditState) -> bool {
+    let name = get_edit_text(st.edits[0]).trim().to_string();
+    let mac_raw = get_edit_text(st.edits[1]).trim().to_string();
+    let broadcast = get_edit_text(st.edits[2]).trim().to_string();
+    let port = get_edit_text(st.edits[3]).trim().parse::<u16>().unwrap_or(9).max(1);
+    let check_host = get_edit_text(st.edits[4]).trim().to_string();
+    let check_port = get_edit_text(st.edits[5]).trim().parse::<u16>().unwrap_or(0);
+    let sched_time = get_edit_text(st.edits[6]).trim().to_string();
+    let group = get_edit_text(st.edits[7]).trim().to_string();
+    let secure_on = get_edit_text(st.edits[8]).trim().to_string();
+    let ov_val = get_edit_text(st.edits[9]).trim().to_string();
+
+    if name.is_empty() {
+        st.error_msg = tr("请输入设备名称", "Please enter a device name").to_string();
+        return false;
+    }
+    let mac_bytes = match do_services::wol::parse_mac(&mac_raw) {
+        Ok(b) => b,
+        Err(e) => {
+            st.error_msg = e;
+            return false;
+        }
+    };
+    if !secure_on.is_empty() && do_services::wol::parse_mac(&secure_on).is_err() {
+        st.error_msg = tr(
+            "SecureOn 密码格式无效（需 6 字节十六进制，留空表示不启用）",
+            "Invalid SecureOn password (expected 6 hex bytes, or leave empty)",
+        )
+        .to_string();
+        return false;
+    }
+    if st.sched_enabled && chrono::NaiveTime::parse_from_str(&sched_time, "%H:%M").is_err() {
+        st.error_msg = tr("定时时间格式无效，请填写 HH:MM（如 08:50）", "Invalid time format; use HH:MM").to_string();
+        return false;
+    }
+
+    let (relay_url, ssh_target) = if st.mode == "ssh" {
+        (String::new(), ov_val)
+    } else {
+        (ov_val, String::new())
+    };
+    st.result = Some(do_core::config::WolDevice {
+        id: st.dev_id.clone(),
+        name,
+        mac: do_services::wol::format_mac(&mac_bytes),
+        broadcast: if broadcast.is_empty() {
+            "255.255.255.255".to_string()
+        } else {
+            broadcast
+        },
+        port,
+        secure_on,
+        check_host,
+        check_port,
+        mode: st.mode.clone(),
+        group,
+        relay_url,
+        ssh_target,
+        schedule_enabled: st.sched_enabled,
+        schedule_time: if sched_time.is_empty() {
+            "08:50".to_string()
+        } else {
+            sched_time
+        },
+        schedule_repeat: st.sched_repeat.clone(),
+        last_sched_date: st.last_sched_date.clone(),
+    });
+    true
+}
+
+fn paint_wol_edit_dialog(st: &mut WolEditState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(st.hwnd, &mut crc);
+    }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+    st.hits.clear();
+
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    p.draw_text(
+        if st.is_new {
+            tr("新增网络唤醒设备", "Add Wake-on-LAN Device")
+        } else {
+            tr("编辑网络唤醒设备", "Edit Wake-on-LAN Device")
+        },
+        32.0,
+        10.0,
+        w - 84.0,
+        26.0,
+        14.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    if st.hover_id == "close" {
+        p.fill_rounded_rect(close_rc.x, close_rc.y, close_rc.w, close_rc.h, 7.0, pal.panel_sub);
+    }
+    p.draw_text("×", close_rc.x, close_rc.y - 1.0, close_rc.w, close_rc.h, 16.0, FontWeight::Normal, pal.text_sub, TextAlign::Center, true, false);
+    st.hits.push(("close".to_string(), close_rc));
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+
+    let rects = wol_edit_field_rects(w);
+    let labels = [
+        tr("设备名称 *", "Device Name *"),
+        tr("MAC 地址 *", "MAC Address *"),
+        tr("广播 / 目标地址", "Broadcast / Target IP"),
+        tr("UDP 端口（默认 9）", "UDP Port (default 9)"),
+        tr("在线检测 IP / 主机（可选）", "Online Probe Host (optional)"),
+        tr("检测端口（0=Ping，如 3389）", "Probe Port (0=Ping, e.g. 3389)"),
+        tr("定时时间 (HH:MM)", "Time (HH:MM)"),
+        tr("备注 / 分组（可选）", "Group / Note (optional)"),
+        tr("SecureOn 密码（可选）", "SecureOn Password (optional)"),
+        if st.mode == "ssh" {
+            tr("独立 SSH 目标覆盖（可选，留空用全局配置）", "SSH Target Override (optional)")
+        } else {
+            tr("独立中继地址覆盖（可选，留空用全局配置）", "Relay URL Override (optional)")
+        },
+    ];
+    for (i, rc) in rects.iter().enumerate() {
+        p.draw_text(labels[i], rc.x, rc.y - 19.0, rc.w, 16.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+        draw_d2d_input_frame(&p, &pal, *rc);
+    }
+
+    // Wake mode chip selector row (y = 232..282)
+    p.draw_text(tr("唤醒方式", "Wake Method"), 20.0, 234.0, w - 40.0, 16.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+    let modes = [
+        ("lan", tr("局域网直发", "LAN Direct")),
+        ("da_relay", tr("Tailscale 中继", "DA Relay")),
+        ("ssh", tr("SSH 中继", "SSH Relay")),
+        ("webhook", tr("Webhook", "Webhook")),
+    ];
+    let gap = 8.0;
+    let mw = (w - 40.0 - gap * 3.0) / 4.0;
+    for (i, (code, lbl)) in modes.iter().enumerate() {
+        let rc = RectF::new(20.0 + (i as f32) * (mw + gap), 254.0, mw, 28.0);
+        let id = format!("mode_{code}");
+        draw_d2d_chip(&p, &pal, rc, lbl, st.mode == *code, st.hover_id == id);
+        st.hits.push((id, rc));
+    }
+
+    // Schedule repeat row (right of time input at y = 308)
+    let sched_btn = RectF::new(150.0, 308.0, 82.0, 32.0);
+    draw_d2d_chip(
+        &p,
+        &pal,
+        sched_btn,
+        if st.sched_enabled { tr("定时已开", "On") } else { tr("定时已关", "Off") },
+        st.sched_enabled,
+        st.hover_id == "sched_toggle",
+    );
+    st.hits.push(("sched_toggle".to_string(), sched_btn));
+    p.draw_text(tr("定时周期", "Schedule Repeat"), 240.0, 289.0, 200.0, 16.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+    let rep_opts = [
+        ("workdays", tr("工作日", "Workdays")),
+        ("daily", tr("每天", "Daily")),
+        ("weekends", tr("周末", "Weekends")),
+        ("once", tr("一次", "Once")),
+    ];
+    let rw = (w - 20.0 - 240.0 - 6.0 * 3.0) / 4.0;
+    for (i, (code, lbl)) in rep_opts.iter().enumerate() {
+        let rc = RectF::new(240.0 + (i as f32) * (rw + 6.0), 308.0, rw, 32.0);
+        let id = format!("rep_{code}");
+        draw_d2d_chip(&p, &pal, rc, lbl, st.sched_repeat == *code, st.hover_id == id);
+        st.hits.push((id, rc));
+    }
+
+    // Validation error or footer hint
+    let btn_y = h - 48.0;
+    if !st.error_msg.is_empty() {
+        p.draw_text(
+            &st.error_msg,
+            20.0,
+            btn_y,
+            w - 220.0,
+            34.0,
+            11.0,
+            FontWeight::SemiBold,
+            Rgba::rgb(0xDC, 0x26, 0x26),
+            TextAlign::Left,
+            false,
+            true,
+        );
+    } else {
+        p.draw_text(
+            tr("Esc 取消 · 保存后需在设置页右下角点「保存」持久化", "Esc to cancel · Click Save in Settings to persist"),
+            20.0,
+            btn_y,
+            w - 220.0,
+            34.0,
+            10.5,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Left,
+            true,
+            false,
+        );
+    }
+
+    let ok_rc = RectF::new(w - 20.0 - 94.0, btn_y, 94.0, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - 78.0, btn_y, 78.0, 34.0);
+    draw_d2d_chip(&p, &pal, cancel_rc, tr("取消", "Cancel"), false, st.hover_id == "cancel");
+    p.fill_rounded_rect(ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 7.0, if st.hover_id == "ok" { pal.accent.with_alpha(230) } else { pal.accent });
+    p.draw_text(tr("保存设备", "Save Device"), ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 12.0, FontWeight::SemiBold, Rgba::rgb(255, 255, 255), TextAlign::Center, true, false);
+    st.hits.push(("cancel".to_string(), cancel_rc));
+    st.hits.push(("ok".to_string(), ok_rc));
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+unsafe extern "system" fn wol_edit_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC, PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, LoadCursorW, SetCursor, IDC_HAND, WM_CTLCOLOREDIT,
+        WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WolEditState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_wol_edit_dialog(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.text.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.panel_sub.to_colorref()));
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            WM_SETCURSOR => {
+                if (lparam.0 & 0xFFFF) == 1 && !st.hover_id.is_empty() {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(cur);
+                        return LRESULT(1);
+                    }
+                }
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        wl + (pt.x - sx),
+                        wt + (pt.y - sy),
+                        0,
+                        0,
+                        SWP_NOSIZE
+                            | SWP_NOACTIVATE
+                            | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    );
+                    return LRESULT(0);
+                }
+                let next = st
+                    .hits
+                    .iter()
+                    .rev()
+                    .find(|(_, rc)| rc.contains(mx, my))
+                    .map(|(id, _)| id.clone())
+                    .unwrap_or_default();
+                if next != st.hover_id {
+                    st.hover_id = next;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some(cmd) = st
+                    .hits
+                    .iter()
+                    .rev()
+                    .find(|(_, rc)| rc.contains(mx, my))
+                    .map(|(id, _)| id.clone())
+                {
+                    match cmd.as_str() {
+                        "close" | "cancel" => st.done = true,
+                        "ok" => {
+                            if collect_wol_edit_and_validate(st) {
+                                st.done = true;
+                            } else {
+                                let _ = InvalidateRect(hwnd, None, false);
+                            }
+                        }
+                        "sched_toggle" => {
+                            st.sched_enabled = !st.sched_enabled;
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                        other if other.starts_with("mode_") => {
+                            st.mode = other[5..].to_string();
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                        other if other.starts_with("rep_") => {
+                            st.sched_repeat = other[4..].to_string();
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
+                if my < 44.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// --- 2. LAN Discovered Devices Picker ---
+
+struct LanPickerState {
+    hwnd: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    devices: Vec<do_services::wol::LanDiscoveredDevice>,
+    checked: Vec<bool>,
+    exists_flags: Vec<bool>,
+    scroll_y: f32,
+    max_scroll: f32,
+    hover_id: String,
+    hits: Vec<(String, crate::overlay_widgets::RectF)>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    accepted: bool,
+    done: bool,
+}
+
+pub fn pick_lan_discovered_devices(
+    devices: &[do_services::wol::LanDiscoveredDevice],
+    existing_macs: &[String],
+) -> Vec<do_services::wol::LanDiscoveredDevice> {
+    use crate::d2d::{effective_scale, global_palette, HwndSurface};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW, WS_EX_TOOLWINDOW,
+    };
+
+    let exist_upper: std::collections::HashSet<String> = existing_macs
+        .iter()
+        .map(|m| m.trim().to_ascii_uppercase())
+        .collect();
+    let exists_flags: Vec<bool> = devices
+        .iter()
+        .map(|d| exist_upper.contains(&d.mac.to_ascii_uppercase()))
+        .collect();
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerLanPickerD2DDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(lan_picker_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let pal = global_palette();
+        let width_dip = 560.0f32;
+        let height_dip = 440.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((height_dip * init_sc).round() as i32).min(sh - 32);
+
+        let mut st = Box::new(LanPickerState {
+            hwnd: HWND::default(),
+            surface: None,
+            pal,
+            devices: devices.to_vec(),
+            checked: vec![false; devices.len()],
+            exists_flags,
+            scroll_y: 0.0,
+            max_scroll: 0.0,
+            hover_id: String::new(),
+            hits: Vec::new(),
+            dragging: None,
+            accepted: false,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut LanPickerState;
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(to_wide(tr("局域网设备扫描结果", "LAN Discovery Results")).as_ptr()),
+            WS_POPUP,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok();
+        let Some(hwnd) = hwnd else { return Vec::new() };
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let sc = effective_scale(hwnd).max(0.5);
+        let rw = ((width_dip * sc).round() as i32).min(sw - 32);
+        let rh = ((height_dip * sc).round() as i32).min(sh - 32);
+        if rw != w || rh != h {
+            let _ = MoveWindow(hwnd, (sw - rw) / 2, (sh - rh) / 2, rw, rh, false);
+        }
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        if st.accepted {
+            st.devices
+                .into_iter()
+                .zip(st.checked)
+                .filter_map(|(d, c)| if c { Some(d) } else { None })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+fn paint_lan_picker_dialog(st: &mut LanPickerState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe { let _ = GetClientRect(st.hwnd, &mut crc); }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+    st.hits.clear();
+
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    p.draw_text(
+        &format!("{}（{}）", tr("局域网发现设备", "Discovered LAN Devices"), st.devices.len()),
+        32.0,
+        10.0,
+        w - 160.0,
+        26.0,
+        14.5,
+        FontWeight::SemiBold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    p.draw_text("×", close_rc.x, close_rc.y - 1.0, close_rc.w, close_rc.h, 16.0, FontWeight::Normal, pal.text_sub, TextAlign::Center, true, false);
+    st.hits.push(("close".to_string(), close_rc));
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+
+    p.draw_text(
+        tr("勾选需要导入的局域网设备，导入后可在设备列表中修改名称或切换为中继模式。", "Select discovered devices to import into your Wake-on-LAN list."),
+        20.0,
+        52.0,
+        w - 135.0,
+        22.0,
+        11.0,
+        FontWeight::Normal,
+        pal.text_sub,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    let sel_new_rc = RectF::new(w - 20.0 - 98.0, 50.0, 98.0, 24.0);
+    draw_d2d_chip(&p, &pal, sel_new_rc, tr("全选未添加", "Select New"), false, st.hover_id == "sel_new");
+    st.hits.push(("sel_new".to_string(), sel_new_rc));
+
+    let lrc = RectF::new(20.0, 82.0, w - 40.0, h - 142.0);
+    p.fill_rounded_rect(lrc.x, lrc.y, lrc.w, lrc.h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(lrc.x, lrc.y, lrc.w, lrc.h, 8.0, pal.panel_border, 1.0, false);
+
+    let row_h = 40.0f32;
+    let gap = 4.0f32;
+    let step = row_h + gap;
+    let content_h = if st.devices.is_empty() { 0.0 } else { st.devices.len() as f32 * step - gap + 12.0 };
+    st.max_scroll = (content_h - lrc.h).max(0.0);
+    st.scroll_y = st.scroll_y.clamp(0.0, st.max_scroll);
+    let inner_w = lrc.w - 16.0 - if st.max_scroll > 1.0 { 8.0 } else { 0.0 };
+
+    if st.devices.is_empty() {
+        p.draw_text(
+            tr("未扫描到可用局域网设备（请确认目标设备当前在线且与本机在同一网段）", "No active LAN devices discovered in the current subnet."),
+            lrc.x + 20.0,
+            lrc.y + lrc.h * 0.42,
+            lrc.w - 40.0,
+            40.0,
+            12.0,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Center,
+            false,
+            true,
+        );
+    } else {
+        p.push_clip(lrc.x + 1.0, lrc.y + 1.0, lrc.w - 2.0, lrc.h - 2.0);
+        for (i, d) in st.devices.iter().enumerate() {
+            let ry = lrc.y + 6.0 + (i as f32) * step - st.scroll_y;
+            if ry + row_h < lrc.y || ry > lrc.y + lrc.h {
+                continue;
+            }
+            let rrc = RectF::new(lrc.x + 8.0, ry, inner_w, row_h);
+            let chk = st.checked[i];
+            let exists = st.exists_flags[i];
+            let id = format!("row_{i}");
+            if chk {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(30));
+            } else if st.hover_id == id {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 6.0, pal.accent.with_alpha(16));
+            }
+            let cbox = RectF::new(rrc.x + 10.0, rrc.y + 12.0, 16.0, 16.0);
+            p.fill_rounded_rect(cbox.x, cbox.y, 16.0, 16.0, 4.0, if chk { pal.accent } else { pal.panel_bg });
+            p.stroke_rounded_rect(cbox.x, cbox.y, 16.0, 16.0, 4.0, if chk { pal.accent } else { pal.panel_border }, 1.2, false);
+            if chk {
+                p.draw_text("✓", cbox.x, cbox.y - 1.0, 16.0, 16.0, 11.0, FontWeight::Bold, Rgba::rgb(255, 255, 255), TextAlign::Center, true, false);
+            }
+            p.draw_text(&d.ip, rrc.x + 36.0, rrc.y + 4.0, 160.0, 18.0, 12.0, FontWeight::SemiBold, pal.text, TextAlign::Left, true, false);
+            p.draw_text(&format!("MAC: {}  ·  {}: {}", d.mac, tr("广播", "Bcast"), d.subnet_broadcast), rrc.x + 36.0, rrc.y + 21.0, rrc.w - 110.0, 15.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+            if exists {
+                p.fill_rounded_rect(rrc.x + rrc.w - 64.0, rrc.y + 10.0, 56.0, 20.0, 4.0, pal.panel_border.with_alpha(120));
+                p.draw_text(tr("已存在", "Added"), rrc.x + rrc.w - 64.0, rrc.y + 10.0, 56.0, 20.0, 9.5, FontWeight::Normal, pal.text_sub, TextAlign::Center, true, false);
+            }
+            let vt = rrc.y.max(lrc.y);
+            let vb = (rrc.y + rrc.h).min(lrc.y + lrc.h);
+            if vb > vt {
+                st.hits.push((id, RectF::new(rrc.x, vt, rrc.w, vb - vt)));
+            }
+        }
+        p.pop_clip();
+    }
+
+    let sel_cnt = st.checked.iter().filter(|&&c| c).count();
+    let btn_y = h - 46.0;
+    let ok_rc = RectF::new(w - 20.0 - 126.0, btn_y, 126.0, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - 76.0, btn_y, 76.0, 34.0);
+    draw_d2d_chip(&p, &pal, cancel_rc, tr("取消", "Cancel"), false, st.hover_id == "cancel");
+    let ok_bg = if sel_cnt == 0 {
+        pal.panel_border.with_alpha(110)
+    } else if st.hover_id == "ok" {
+        pal.accent.with_alpha(230)
+    } else {
+        pal.accent
+    };
+    p.fill_rounded_rect(ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 7.0, ok_bg);
+    p.draw_text(
+        &format!("{} ({sel_cnt})", tr("导入选中", "Import")),
+        ok_rc.x,
+        ok_rc.y,
+        ok_rc.w,
+        ok_rc.h,
+        12.0,
+        FontWeight::SemiBold,
+        if sel_cnt > 0 { Rgba::rgb(255, 255, 255) } else { pal.text_sub },
+        TextAlign::Center,
+        true,
+        false,
+    );
+    st.hits.push(("cancel".to_string(), cancel_rc));
+    st.hits.push(("ok".to_string(), ok_rc));
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+unsafe extern "system" fn lan_picker_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, LoadCursorW, SetCursor, IDC_HAND, WM_ERASEBKGND,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut LanPickerState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_lan_picker_dialog(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_SETCURSOR => {
+                if (lparam.0 & 0xFFFF) == 1 && !st.hover_id.is_empty() {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(cur);
+                        return LRESULT(1);
+                    }
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+                st.scroll_y = (st.scroll_y - delta * 56.0).clamp(0.0, st.max_scroll);
+                let _ = InvalidateRect(hwnd, None, false);
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(hwnd, HWND::default(), wl + (pt.x - sx), wt + (pt.y - sy), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER);
+                    return LRESULT(0);
+                }
+                let next = st.hits.iter().rev().find(|(_, rc)| rc.contains(mx, my)).map(|(id, _)| id.clone()).unwrap_or_default();
+                if next != st.hover_id {
+                    st.hover_id = next;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some(cmd) = st.hits.iter().rev().find(|(_, rc)| rc.contains(mx, my)).map(|(id, _)| id.clone()) {
+                    match cmd.as_str() {
+                        "close" | "cancel" => st.done = true,
+                        "ok" => {
+                            if st.checked.iter().any(|&c| c) {
+                                st.accepted = true;
+                                st.done = true;
+                            }
+                        }
+                        "sel_new" => {
+                            for i in 0..st.checked.len() {
+                                st.checked[i] = !st.exists_flags[i];
+                            }
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                        other if other.starts_with("row_") => {
+                            if let Ok(idx) = other[4..].parse::<usize>() {
+                                if idx < st.checked.len() {
+                                    st.checked[idx] = !st.checked[idx];
+                                    let _ = InvalidateRect(hwnd, None, false);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
+                if my < 44.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// --- 3. Relay Configuration Dialog (server / da_relay / ssh / webhook) ---
+
+struct WolRelayEditState {
+    hwnd: HWND,
+    surface: Option<crate::d2d::HwndSurface>,
+    pal: do_core::palette::Palette,
+    edit_brush: windows::Win32::Graphics::Gdi::HBRUSH,
+    kind: String,
+    title: String,
+    hint: String,
+    labels: Vec<String>,
+    rects: Vec<crate::overlay_widgets::RectF>,
+    edits: Vec<HWND>,
+    webhook_method: String,
+    hover_id: String,
+    hits: Vec<(String, crate::overlay_widgets::RectF)>,
+    dragging: Option<(i32, i32, i32, i32)>,
+    saved: bool,
+    done: bool,
+}
+
+pub fn edit_wol_relay_config(kind: &str, cfg: &mut do_core::config::WolCfg) -> bool {
+    use crate::d2d::{effective_scale, global_palette, HwndSurface};
+    use crate::overlay_widgets::RectF;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, LoadCursorW, MoveWindow, IDC_ARROW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
+    };
+
+    let (title, hint, fields, h_dip): (&str, &str, Vec<(&str, String, &str, bool)>, f32) = match kind {
+        "server" => (
+            tr("配置本机唤醒中继服务", "Local WoL Relay Server"),
+            tr("在目标局域网的在线电脑开启本服务后，外网可通过 Tailscale IP（如 http://100.x.y.z:19527）中继唤醒。", "Run on an always-on PC in your target LAN to accept Tailscale relay wake requests."),
+            vec![
+                (tr("监听地址（推荐 0.0.0.0）", "Bind Address"), cfg.relay_server.bind_addr.clone(), "0.0.0.0", false),
+                (tr("监听端口（默认 19527）", "Port"), cfg.relay_server.port.to_string(), "19527", false),
+                (tr("共享密钥 Token（必设，防未授权唤醒）", "Shared Token (required)"), cfg.relay_server.token.clone(), tr("留空则自动生成", "Auto-generated if empty"), false),
+            ],
+            318.0,
+        ),
+        "da_relay" => (
+            tr("配置桌面助手远程中继（Tailscale）", "Remote Desktop Assistant Relay"),
+            tr("填写目标局域网中已开启中继服务的电脑 Tailscale IP 与密钥（会自动绕过系统代理直连）。", "Connects directly (bypassing system proxy) to a remote Desktop Assistant relay."),
+            vec![
+                (tr("远程中继地址", "Relay Base URL"), cfg.da_relay_url.clone(), "http://100.x.y.z:19527", false),
+                (tr("共享密钥 Token", "Shared Token"), cfg.da_relay_token.clone(), tr("与对端中继服务保持一致", "Must match server token"), false),
+            ],
+            262.0,
+        ),
+        "ssh" => (
+            tr("配置 SSH 中继（群晖 NAS / Linux / OpenWrt）", "SSH Relay Settings"),
+            tr("支持占位符：{mac} {mac_dash} {mac_plain} {broadcast} {port}。需配置免密 SSH 私钥。", "Placeholders: {mac} {mac_dash} {mac_plain} {broadcast} {port}. Requires key-based SSH."),
+            vec![
+                (tr("SSH 主机（如 admin@100.x.y.z 或 ssh 别名）", "SSH Target"), cfg.ssh_host.clone(), "admin@100.x.y.z", false),
+                (tr("SSH 端口", "SSH Port"), cfg.ssh_port.to_string(), "22", false),
+                (tr("私钥路径（可选，留空使用系统默认）", "Identity Key Path (optional)"), cfg.ssh_key_path.clone(), r"C:\Users\you\.ssh\id_ed25519", false),
+                (tr("唤醒命令模板", "Command Template"), cfg.ssh_cmd_template.clone(), "synonet --wake {mac}", true),
+            ],
+            408.0,
+        ),
+        _ => (
+            tr("配置 HTTP Webhook 中继", "HTTP Webhook Relay"),
+            tr("支持占位符：{mac} {mac_dash} {mac_plain} {broadcast} {port}，适合对接 Home Assistant / 路由器。", "Placeholders: {mac} {mac_dash} {mac_plain} {broadcast} {port}."),
+            vec![
+                (tr("Webhook URL", "Webhook URL"), cfg.webhook_url.clone(), "http://192.168.88.1/api/wol?mac={mac}", false),
+                (tr("自定义请求头（每行一条 Key: Value）", "Headers (one Key: Value per line)"), cfg.webhook_header.clone(), "Authorization: Bearer token", true),
+                (tr("POST 请求体模板", "Request Body Template"), cfg.webhook_body.clone(), r#"{"mac":"{mac}"}"#, true),
+            ],
+            412.0,
+        ),
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide("DesktopOrganizerWolRelayD2DDlg");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wol_relay_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let pal = global_palette();
+        let width_dip = 540.0f32;
+        let (sw, sh) = screen_size();
+        let init_sc = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
+        let w = ((width_dip * init_sc).round() as i32).min(sw - 32);
+        let h = ((h_dip * init_sc).round() as i32).min(sh - 32);
+        let edit_brush =
+            CreateSolidBrush(windows::Win32::Foundation::COLORREF(pal.panel_sub.to_colorref()));
+
+        let mut st = Box::new(WolRelayEditState {
+            hwnd: HWND::default(),
+            surface: None,
+            pal,
+            edit_brush,
+            kind: kind.to_string(),
+            title: title.to_string(),
+            hint: hint.to_string(),
+            labels: Vec::new(),
+            rects: Vec::new(),
+            edits: Vec::new(),
+            webhook_method: cfg.webhook_method.clone(),
+            hover_id: String::new(),
+            hits: Vec::new(),
+            dragging: None,
+            saved: false,
+            done: false,
+        });
+        let st_ptr = &mut *st as *mut WolRelayEditState;
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(to_wide(title).as_ptr()),
+            WS_POPUP | WS_CLIPCHILDREN,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            HWND::default(),
+            HMENU::default(),
+            hinst,
+            None,
+        )
+        .ok();
+        let Some(hwnd) = hwnd else { return false };
+        st.hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
+        let round_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round_pref as *const u32 as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let sc = effective_scale(hwnd).max(0.5);
+        let rw = ((width_dip * sc).round() as i32).min(sw - 32);
+        let rh = ((h_dip * sc).round() as i32).min(sh - 32);
+        if rw != w || rh != h {
+            let _ = MoveWindow(hwnd, (sw - rw) / 2, (sh - rh) / 2, rw, rh, false);
+        }
+        let mut crc = windows::Win32::Foundation::RECT::default();
+        let _ = GetClientRect(hwnd, &mut crc);
+        st.surface = HwndSurface::new(hwnd, crc.right.max(1) as u32, crc.bottom.max(1) as u32).ok();
+
+        let cw = (crc.right as f32) / sc;
+        let font = create_ui_font((12.5 * sc).round() as i32, false);
+        let mut fy = 104.0f32;
+        for (i, (lbl, val, cue, multi)) in fields.iter().enumerate() {
+            let fh = if *multi { 62.0 } else { 32.0 };
+            let fw = if kind == "server" && i == 2 {
+                cw - 40.0 - 94.0
+            } else if kind == "webhook" && i == 0 {
+                cw - 40.0 - 94.0
+            } else {
+                cw - 40.0
+            };
+            let rc = RectF::new(20.0, fy, fw, fh);
+            st.labels.push((*lbl).to_string());
+            st.rects.push(rc);
+            let e = create_d2d_edit(hwnd, 400 + i, val, cue, rc, sc, font, *multi);
+            st.edits.push(e);
+            fy += fh + 26.0;
+        }
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(hwnd, None, false);
+        try_force_foreground(hwnd);
+        if let Some(f0) = st.edits.first() {
+            let _ = SetFocus(*f0);
+        }
+
+        let mut msg = MSG::default();
+        while !st.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
+                st.done = true;
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if st.saved {
+            match kind {
+                "server" => {
+                    cfg.relay_server.bind_addr = get_edit_text(st.edits[0]).trim().to_string();
+                    if cfg.relay_server.bind_addr.is_empty() {
+                        cfg.relay_server.bind_addr = "0.0.0.0".to_string();
+                    }
+                    cfg.relay_server.port = get_edit_text(st.edits[1])
+                        .trim()
+                        .parse::<u16>()
+                        .unwrap_or(19527)
+                        .clamp(1024, 65535);
+                    let tok = get_edit_text(st.edits[2]).trim().to_string();
+                    cfg.relay_server.token = if tok.is_empty() {
+                        do_services::wol::generate_relay_token()
+                    } else {
+                        tok
+                    };
+                }
+                "da_relay" => {
+                    cfg.da_relay_url = get_edit_text(st.edits[0]).trim().to_string();
+                    cfg.da_relay_token = get_edit_text(st.edits[1]).trim().to_string();
+                }
+                "ssh" => {
+                    cfg.ssh_host = get_edit_text(st.edits[0]).trim().to_string();
+                    cfg.ssh_port = get_edit_text(st.edits[1])
+                        .trim()
+                        .parse::<u16>()
+                        .unwrap_or(22)
+                        .max(1);
+                    cfg.ssh_key_path = get_edit_text(st.edits[2]).trim().to_string();
+                    cfg.ssh_cmd_template = get_edit_text(st.edits[3]).trim().to_string();
+                }
+                _ => {
+                    cfg.webhook_url = get_edit_text(st.edits[0]).trim().to_string();
+                    cfg.webhook_method = st.webhook_method.clone();
+                    cfg.webhook_header = get_edit_text(st.edits[1]).trim().to_string();
+                    cfg.webhook_body = get_edit_text(st.edits[2]).trim().to_string();
+                }
+            }
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        st.surface = None;
+        let _ = DestroyWindow(hwnd);
+        let _ = DeleteObject(font);
+        let _ = DeleteObject(st.edit_brush);
+        st.saved
+    }
+}
+
+fn paint_wol_relay_dialog(st: &mut WolRelayEditState) {
+    use crate::d2d::{effective_scale, FontWeight, Painter, TextAlign};
+    use crate::overlay_widgets::RectF;
+    use do_core::palette::Rgba;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let sc = effective_scale(st.hwnd).max(0.5);
+    let mut crc = windows::Win32::Foundation::RECT::default();
+    unsafe { let _ = GetClientRect(st.hwnd, &mut crc); }
+    let w = (crc.right as f32) / sc;
+    let h = (crc.bottom as f32) / sc;
+    let Some(surf) = st.surface.take() else { return };
+    let Ok(rt) = surf.begin_draw(st.pal.panel_bg) else {
+        st.surface = Some(surf);
+        return;
+    };
+    let p = Painter::new(&rt);
+    let pal = st.pal;
+    st.hits.clear();
+
+    p.stroke_rounded_rect(0.5, 0.5, w - 1.0, h - 1.0, 12.0, pal.panel_border, 1.2, false);
+    p.fill_rounded_rect(20.0, 14.0, 4.0, 18.0, 2.0, pal.accent);
+    p.draw_text(&st.title, 32.0, 10.0, w - 84.0, 26.0, 14.0, FontWeight::SemiBold, pal.text, TextAlign::Left, true, false);
+    let close_rc = RectF::new(w - 40.0, 9.0, 28.0, 28.0);
+    p.draw_text("×", close_rc.x, close_rc.y - 1.0, close_rc.w, close_rc.h, 16.0, FontWeight::Normal, pal.text_sub, TextAlign::Center, true, false);
+    st.hits.push(("close".to_string(), close_rc));
+    p.draw_line(20.0, 44.0, w - 20.0, 44.0, pal.divider.with_alpha(90), 1.0);
+    p.draw_text(&st.hint, 20.0, 50.0, w - 40.0, 30.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, false, true);
+
+    for (i, rc) in st.rects.iter().enumerate() {
+        p.draw_text(&st.labels[i], rc.x, rc.y - 18.0, rc.w, 16.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+        draw_d2d_input_frame(&p, &pal, *rc);
+        if st.kind == "server" && i == 2 {
+            let gen_rc = RectF::new(rc.x + rc.w + 8.0, rc.y, 86.0, rc.h);
+            draw_d2d_chip(&p, &pal, gen_rc, tr("随机生成", "Generate"), false, st.hover_id == "gen_tok");
+            st.hits.push(("gen_tok".to_string(), gen_rc));
+        }
+        if st.kind == "webhook" && i == 0 {
+            let m_rc = RectF::new(rc.x + rc.w + 8.0, rc.y, 86.0, rc.h);
+            draw_d2d_chip(&p, &pal, m_rc, &format!("{} ▾", st.webhook_method), false, st.hover_id == "wh_method");
+            st.hits.push(("wh_method".to_string(), m_rc));
+        }
+    }
+
+    let btn_y = h - 46.0;
+    let ok_rc = RectF::new(w - 20.0 - 86.0, btn_y, 86.0, 34.0);
+    let cancel_rc = RectF::new(ok_rc.x - 10.0 - 76.0, btn_y, 76.0, 34.0);
+    draw_d2d_chip(&p, &pal, cancel_rc, tr("取消", "Cancel"), false, st.hover_id == "cancel");
+    p.fill_rounded_rect(ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 7.0, if st.hover_id == "ok" { pal.accent.with_alpha(230) } else { pal.accent });
+    p.draw_text(tr("确定", "OK"), ok_rc.x, ok_rc.y, ok_rc.w, ok_rc.h, 12.0, FontWeight::SemiBold, Rgba::rgb(255, 255, 255), TextAlign::Center, true, false);
+    st.hits.push(("cancel".to_string(), cancel_rc));
+    st.hits.push(("ok".to_string(), ok_rc));
+
+    let _ = surf.end_draw();
+    st.surface = Some(surf);
+}
+
+unsafe extern "system" fn wol_relay_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC, PAINTSTRUCT,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, LoadCursorW, SetCursor, IDC_HAND, WM_CTLCOLOREDIT,
+        WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+    };
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WolRelayEditState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                paint_wol_relay_dialog(st);
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_CTLCOLOREDIT => {
+                let hdc = HDC(wparam.0 as *mut _);
+                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.text.to_colorref()));
+                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(st.pal.panel_sub.to_colorref()));
+                return LRESULT(st.edit_brush.0 as isize);
+            }
+            WM_SETCURSOR => {
+                if (lparam.0 & 0xFFFF) == 1 && !st.hover_id.is_empty() {
+                    if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                        SetCursor(cur);
+                        return LRESULT(1);
+                    }
+                }
+            }
+            WM_MOUSEMOVE => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some((sx, sy, wl, wt)) = st.dragging {
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = SetWindowPos(hwnd, HWND::default(), wl + (pt.x - sx), wt + (pt.y - sy), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER);
+                    return LRESULT(0);
+                }
+                let next = st.hits.iter().rev().find(|(_, rc)| rc.contains(mx, my)).map(|(id, _)| id.clone()).unwrap_or_default();
+                if next != st.hover_id {
+                    st.hover_id = next;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+                let mx = ((lparam.0 & 0xFFFF) as i16 as f32) / sc;
+                let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+                if let Some(cmd) = st.hits.iter().rev().find(|(_, rc)| rc.contains(mx, my)).map(|(id, _)| id.clone()) {
+                    match cmd.as_str() {
+                        "close" | "cancel" => st.done = true,
+                        "ok" => {
+                            st.saved = true;
+                            st.done = true;
+                        }
+                        "gen_tok" => {
+                            if let Some(e) = st.edits.get(2) {
+                                set_edit_text(*e, &do_services::wol::generate_relay_token());
+                            }
+                        }
+                        "wh_method" => {
+                            st.webhook_method = if st.webhook_method == "POST" {
+                                "GET".to_string()
+                            } else {
+                                "POST".to_string()
+                            };
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
+                if my < 44.0 {
+                    let mut wrc = windows::Win32::Foundation::RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut wrc);
+                    let mut pt = windows::Win32::Foundation::POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    st.dragging = Some((pt.x, pt.y, wrc.left, wrc.top));
+                    SetCapture(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                if st.dragging.take().is_some() {
+                    let _ = ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                st.done = true;
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}

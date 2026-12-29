@@ -385,6 +385,7 @@ pub fn run_app(opts: StartOptions) -> Result<()> {
         WM_CTRL_REMINDER_COUNTDOWN,
         WM_CTRL_REMINDER_FIRE,
     );
+    do_services::wol::sync_relay_server(&st.cfg.lock().wol.relay_server);
 
     diagnostics::startup_finish();
 
@@ -706,6 +707,7 @@ unsafe extern "system" fn host_wnd_proc(
                 }
                 TIMER_SHUTDOWN_TICK => {
                     check_scheduled_shutdown(st);
+                    do_services::wol::tick_scheduled_wakes(&st.cfg);
                 }
                 TIMER_UPDATE_POLL => {
                     maybe_run_scheduled_update_check(st);
@@ -750,7 +752,9 @@ fn apply_runtime_settings(st: &mut ControllerState) {
     do_ui::d2d::set_global_font_family(&cfg.appearance.font_family);
     do_ui::d2d::set_global_text_scale(cfg.appearance.text_scale as f32);
 
-    settings_window::set_auto_start(cfg.general.auto_start);
+    if settings_window::get_auto_start() != cfg.general.auto_start {
+        settings_window::set_auto_start(cfg.general.auto_start);
+    }
     st.overlay.set_auto_start_flag(cfg.general.auto_start);
     st.overlay.sync_dpi();
     st.overlay.set_palette(pal);
@@ -796,6 +800,7 @@ fn apply_runtime_settings(st: &mut ControllerState) {
 
     register_hotkeys(st, &cfg);
     let _ = ntp::cleanup_legacy_tasks();
+    do_services::wol::sync_relay_server(&cfg.wol.relay_server);
     restart_monitor(st, &cfg);
 }
 
@@ -1761,6 +1766,34 @@ fn show_tray_menu(st: &mut ControllerState) {
         entries.push(MenuEntry::item(9026, tr("🌐 快捷翻译…", "🌐 Quick Translate…")));
     }
     entries.push(MenuEntry::item(9025, tr("电脑清理大师…", "PC Cleaner Master…")));
+    if cfg.wol.enabled && cfg.wol.show_in_tray {
+        let mut wol_entries: Vec<MenuEntry> = Vec::new();
+        if cfg.wol.devices.is_empty() {
+            wol_entries.push(MenuEntry::disabled(tr(
+                "暂无设备（请在设置中添加或扫描）",
+                "No devices (add or scan in Settings)",
+            )));
+        } else {
+            for (i, d) in cfg.wol.devices.iter().take(32).enumerate() {
+                let dname = if d.name.trim().is_empty() {
+                    d.mac.as_str()
+                } else {
+                    d.name.as_str()
+                };
+                wol_entries.push(MenuEntry::item(
+                    9200 + i as u32,
+                    &format!("{}  ({})", dname, do_services::wol::mode_label(&d.mode)),
+                ));
+            }
+            if cfg.wol.devices.len() >= 2 {
+                wol_entries.push(MenuEntry::sep());
+                wol_entries.push(MenuEntry::item(9198, tr("全部唤醒", "Wake All")));
+            }
+        }
+        wol_entries.push(MenuEntry::sep());
+        wol_entries.push(MenuEntry::item(9199, tr("网络唤醒设置…", "Wake-on-LAN Settings…")));
+        entries.push(MenuEntry::submenu(tr("⚡ 网络唤醒", "⚡ Wake-on-LAN"), wol_entries));
+    }
     entries.extend([
         MenuEntry::sep(),
         MenuEntry::checked(9010, tr("隐藏原生桌面图标", "Hide Native Desktop Icons"), cfg.general.hide_native_icons),
@@ -1855,6 +1888,39 @@ fn show_tray_menu(st: &mut ControllerState) {
             9025 => {
                 let pal = Palette::for_theme(&st.cfg.lock().appearance.theme);
                 do_ui::cleaner_window::open_or_focus(pal);
+            }
+            9199 => open_settings_action(st, Some(tr("网络唤醒", "Wake-on-LAN"))),
+            9198 => {
+                let wcfg = st.cfg.lock().wol.clone();
+                let devs = wcfg.devices.clone();
+                thread::spawn(move || {
+                    for d in &devs {
+                        let _ = do_services::wol::wake_device(d, &wcfg);
+                    }
+                });
+            }
+            c if (9200..9232).contains(&c) => {
+                let idx = (c - 9200) as usize;
+                let wcfg = st.cfg.lock().wol.clone();
+                if let Some(dev) = wcfg.devices.get(idx).cloned() {
+                    thread::spawn(move || {
+                        let label = if dev.name.trim().is_empty() {
+                            dev.mac.clone()
+                        } else {
+                            dev.name.clone()
+                        };
+                        match do_services::wol::wake_device(&dev, &wcfg) {
+                            Ok(msg) => dialogs::msg_info(
+                                tr("网络唤醒", "Wake-on-LAN"),
+                                &format!("[{label}] {msg}"),
+                            ),
+                            Err(err) => dialogs::msg_warn(
+                                tr("网络唤醒失败", "Wake-on-LAN Failed"),
+                                &format!("[{label}] {err}"),
+                            ),
+                        }
+                    });
+                }
             }
             9010 => {
                 let next = {
@@ -1967,6 +2033,7 @@ fn shutdown_clean(st: &mut ControllerState) {
     DesktopRightClick::stop();
     mem_trim::stop_sampler();
     do_services::reminders::stop_worker();
+    do_services::wol::stop_relay_server();
     diagnostics::resource_watch_stop();
     diagnostics::stall_watch_stop();
     if let Some(ref fw) = st.folder_watch {

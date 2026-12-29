@@ -19,3 +19,4 @@ pub mod updater;
 pub mod wallpaper;
 pub mod weather;
 pub mod webdav;
+pub mod wol;

@@ -149,7 +149,7 @@ impl CleanerItem {
             "browser_edge" => "Microsoft Edge Web & GPU Cache",
             "browser_chrome" => "Google Chrome Web & GPU Cache",
             "browser_firefox" => "Mozilla Firefox Browser Cache",
-            "browser_others" => "Other Chromium Browsers (360/QQ/Quark/Brave/Vivaldi)",
+            "browser_others" => "Other Chromium-Based Browser Caches",
             "browser_history" => "Edge / Chrome Browsing & Download History",
             "app_wechat_cache" => "WeChat Temp, Mini-Program Cache & Logs",
             "app_wechat_media" => "WeChat Received Images, Videos & Files (FileStorage)",
@@ -195,10 +195,10 @@ impl CleanerItem {
             "win_old" => "Previous OS backup kept after major Windows upgrades; removing prevents rolling back to the old OS.",
             "win_hiberfil" => "Runs 'powercfg -h off' to disable hibernation and delete hiberfil.sys.",
             "win_downloads_pkg" => "Scans installer packages (.exe/.msi/.zip/.7z) in Downloads.",
-            "browser_edge" => "Web cache, GPU cache, and ServiceWorker cache for Edge (preserves cookies, logins, passwords, bookmarks).",
-            "browser_chrome" => "Web static cache and shader cache for Chrome profiles (preserves bookmarks, extensions, passwords).",
-            "browser_firefox" => "Cache2 and startupCache for Firefox profiles (preserves bookmarks and passwords).",
-            "browser_others" => "Web and GPU caches for other Chromium browsers (preserves bookmarks and passwords).",
+            "browser_edge" => "Web, GPU, and ServiceWorker caches for Edge (preserves personal browsing data and bookmarks).",
+            "browser_chrome" => "Web static cache and shader cache for Chrome profiles (preserves bookmarks and extensions).",
+            "browser_firefox" => "Cache2 and startupCache for Firefox profiles (preserves bookmarks and profile data).",
+            "browser_others" => "Web and GPU caches for other Chromium-based browsers (preserves bookmarks and profile data).",
             "browser_history" => "Clears Edge/Chrome browsing history and download list (keeps downloaded files on disk).",
             "app_wechat_cache" => "WeChat temporary cache, Mini-Program cache, and runtime logs (chat history is untouched).",
             "app_wechat_media" => "WeChat received images, videos, and documents (recommend Chat Migration instead of deleting!).",
@@ -584,6 +584,103 @@ fn collect_chromium_history_files(user_data_roots: &[PathBuf]) -> Vec<PathBuf> {
         }
     }
     dedup_existing_files(out)
+}
+
+struct DiscoveredBrowsers {
+    edge_roots: Vec<PathBuf>,
+    chrome_roots: Vec<PathBuf>,
+    other_chromium_roots: Vec<PathBuf>,
+    gecko_cache_dirs: Vec<PathBuf>,
+}
+
+fn is_chromium_profile_root(dir: &Path) -> bool {
+    dir.join("Local State").is_file() || dir.join("Default").is_dir()
+}
+
+fn classify_chromium_root(root: PathBuf, out: &mut DiscoveredBrowsers) {
+    let lower = root.to_string_lossy().to_ascii_lowercase();
+    if lower.contains("jianyingpro") || lower.contains("capcut") {
+        return;
+    }
+    if lower.contains("microsoft") && lower.contains("edge") {
+        out.edge_roots.push(root);
+    } else if lower.contains("google") && lower.contains("chrome") {
+        out.chrome_roots.push(root);
+    } else {
+        out.other_chromium_roots.push(root);
+    }
+}
+
+fn collect_gecko_profile_caches(profiles_dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(profiles_dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_dir() || is_reparse_point(&p) {
+            continue;
+        }
+        for sub in ["cache2", "startupCache", "jumpListCache"] {
+            let sp = p.join(sub);
+            if sp.is_dir() {
+                out.push(sp);
+            }
+        }
+    }
+}
+
+/// Discovers Chromium-family and Gecko-family browser cache roots structurally under
+/// `local_app` (depths 1 & 2) without hard-coding a long list of browser vendor paths.
+fn discover_browser_cache_roots(local_app: &Path) -> DiscoveredBrowsers {
+    let mut out = DiscoveredBrowsers {
+        edge_roots: Vec::new(),
+        chrome_roots: Vec::new(),
+        other_chromium_roots: Vec::new(),
+        gecko_cache_dirs: Vec::new(),
+    };
+    let Ok(level1) = fs::read_dir(local_app) else {
+        return out;
+    };
+
+    let mut visit_app_dir = |app_dir: &Path| {
+        if !app_dir.is_dir() || is_reparse_point(app_dir) {
+            return;
+        }
+        let ud = app_dir.join("User Data");
+        if ud.is_dir() && !is_reparse_point(&ud) && is_chromium_profile_root(&ud) {
+            classify_chromium_root(ud, &mut out);
+        } else if app_dir.join("Local State").is_file()
+            && (app_dir.join("Cache").join("Cache_Data").is_dir()
+                || app_dir.join("Default").is_dir())
+        {
+            classify_chromium_root(app_dir.to_path_buf(), &mut out);
+        }
+        let prof = app_dir.join("Profiles");
+        if prof.is_dir() && !is_reparse_point(&prof) {
+            collect_gecko_profile_caches(&prof, &mut out.gecko_cache_dirs);
+        }
+    };
+
+    for e1 in level1.flatten() {
+        let p1 = e1.path();
+        if !p1.is_dir() || is_reparse_point(&p1) {
+            continue;
+        }
+        visit_app_dir(&p1);
+        if let Ok(level2) = fs::read_dir(&p1) {
+            for e2 in level2.flatten() {
+                let p2 = e2.path();
+                if p2.is_dir() && !is_reparse_point(&p2) {
+                    visit_app_dir(&p2);
+                }
+            }
+        }
+    }
+    out.edge_roots = dedup_existing_dirs(out.edge_roots);
+    out.chrome_roots = dedup_existing_dirs(out.chrome_roots);
+    out.other_chromium_roots = dedup_existing_dirs(out.other_chromium_roots);
+    out.gecko_cache_dirs = dedup_existing_dirs(out.gecko_cache_dirs);
+    out
 }
 
 /// Builds the full curated 34-item Windows 10/11 + common software cleanup catalog,
@@ -1143,21 +1240,25 @@ where
     });
 
     // =========================================================================
-    // Category 2: Browsers (CCleaner Browser rules)
+    // Category 2: Browsers (Dynamic structural discovery under %LOCALAPPDATA%)
     // =========================================================================
-    let edge_root = local_app.join(r"Microsoft\Edge\User Data");
+    let browsers = discover_browser_cache_roots(&local_app);
+    let mut edge_targets = Vec::new();
+    for root in &browsers.edge_roots {
+        edge_targets.extend(collect_chromium_cache_dirs(root));
+    }
     items.push(CleanerItem {
         id: "browser_edge",
         category: CleanerCategory::Browsers,
         name: "Microsoft Edge 网页与 GPU 缓存".to_string(),
         source_ref: "CCleaner",
-        purpose: "清理 Edge 的网页图片/脚本/GPU/ServiceWorker 缓存，绝不触碰 Cookie、账号登录态、密码和收藏夹。".to_string(),
+        purpose: "清理 Edge 的网页图片/脚本/GPU/ServiceWorker 缓存，保留个人浏览数据与书签。".to_string(),
         risk: RiskLevel::Safe,
         consequence: "安全清理：不会退出已登录网站；若 Edge 正在运行，部分被占用的索引文件会自动跳过。".to_string(),
         needs_admin: false,
         recommended: true,
         checked: true,
-        targets: collect_chromium_cache_dirs(&edge_root),
+        targets: dedup_existing_dirs(edge_targets),
         action: CleanActionKind::DirContents { exts: None },
         scanned_bytes: 0,
         scanned_files: 0,
@@ -1165,19 +1266,22 @@ where
         note: String::new(),
     });
 
-    let chrome_root = local_app.join(r"Google\Chrome\User Data");
+    let mut chrome_targets = Vec::new();
+    for root in &browsers.chrome_roots {
+        chrome_targets.extend(collect_chromium_cache_dirs(root));
+    }
     items.push(CleanerItem {
         id: "browser_chrome",
         category: CleanerCategory::Browsers,
         name: "Google Chrome 网页与 GPU 缓存".to_string(),
         source_ref: "CCleaner",
-        purpose: "清理 Chrome 各配置文件的网页静态缓存与着色器缓存，完整保留书签、扩展和密码。".to_string(),
+        purpose: "清理 Chrome 各配置文件的网页静态缓存与着色器缓存，完整保留书签与扩展。".to_string(),
         risk: RiskLevel::Safe,
         consequence: "安全清理：不影响账号登录与插件数据。".to_string(),
         needs_admin: false,
         recommended: true,
         checked: true,
-        targets: collect_chromium_cache_dirs(&chrome_root),
+        targets: dedup_existing_dirs(chrome_targets),
         action: CleanActionKind::DirContents { exts: None },
         scanned_bytes: 0,
         scanned_files: 0,
@@ -1185,33 +1289,18 @@ where
         note: String::new(),
     });
 
-    let mut ff_dirs = Vec::new();
-    let ff_profiles = local_app.join(r"Mozilla\Firefox\Profiles");
-    if let Ok(rd) = fs::read_dir(&ff_profiles) {
-        for ent in rd.flatten() {
-            let p = ent.path();
-            if p.is_dir() {
-                for sub in ["cache2", "startupCache", "jumpListCache"] {
-                    let sp = p.join(sub);
-                    if sp.is_dir() {
-                        ff_dirs.push(sp);
-                    }
-                }
-            }
-        }
-    }
     items.push(CleanerItem {
         id: "browser_firefox",
         category: CleanerCategory::Browsers,
         name: "Mozilla Firefox 浏览器缓存".to_string(),
         source_ref: "CCleaner",
-        purpose: "清理 Firefox 各配置文件下的 cache2 与 startupCache 缓存，不影响收藏夹与密码。".to_string(),
+        purpose: "清理 Firefox 各配置文件下的 cache2 与 startupCache 缓存，不影响收藏夹与个人配置。".to_string(),
         risk: RiskLevel::Safe,
         consequence: "安全清理：不影响登录状态与扩展。".to_string(),
         needs_admin: false,
         recommended: true,
         checked: true,
-        targets: dedup_existing_dirs(ff_dirs),
+        targets: browsers.gecko_cache_dirs,
         action: CleanActionKind::DirContents { exts: None },
         scanned_bytes: 0,
         scanned_files: 0,
@@ -1219,31 +1308,22 @@ where
         note: String::new(),
     });
 
-    let mut cn_browsers = Vec::new();
-    for rel in [
-        r"360Chrome\Chrome\User Data",
-        r"360ChromeX\Chrome\User Data",
-        r"Tencent\QQBrowser\User Data",
-        r"Quark\User Data",
-        r"CentBrowser\User Data",
-        r"BraveSoftware\Brave-Browser\User Data",
-        r"Vivaldi\User Data",
-        r"Opera Software\Opera Stable",
-    ] {
-        cn_browsers.extend(collect_chromium_cache_dirs(&local_app.join(rel)));
+    let mut other_targets = Vec::new();
+    for root in &browsers.other_chromium_roots {
+        other_targets.extend(collect_chromium_cache_dirs(root));
     }
     items.push(CleanerItem {
         id: "browser_others",
         category: CleanerCategory::Browsers,
-        name: "其他 Chromium 浏览器缓存 (360/QQ/夸克/Brave/Vivaldi)".to_string(),
+        name: "其他 Chromium 内核浏览器缓存".to_string(),
         source_ref: "CCleaner",
-        purpose: "清理国产及小众 Chromium 内核浏览器的网页与 GPU 缓存，保留书签与密码。".to_string(),
+        purpose: "自动发现并清理其他 Chromium 内核浏览器的网页与 GPU 缓存，保留书签与个人配置。".to_string(),
         risk: RiskLevel::Safe,
         consequence: "安全清理：仅清理缓存目录，不删除个人配置。".to_string(),
         needs_admin: false,
         recommended: true,
         checked: true,
-        targets: dedup_existing_dirs(cn_browsers),
+        targets: dedup_existing_dirs(other_targets),
         action: CleanActionKind::DirContents { exts: None },
         scanned_bytes: 0,
         scanned_files: 0,
@@ -1251,6 +1331,8 @@ where
         note: String::new(),
     });
 
+    let mut history_roots = browsers.edge_roots;
+    history_roots.extend(browsers.chrome_roots);
     items.push(CleanerItem {
         id: "browser_history",
         category: CleanerCategory::Browsers,
@@ -1262,7 +1344,7 @@ where
         needs_admin: false,
         recommended: false,
         checked: false,
-        targets: collect_chromium_history_files(&[edge_root, chrome_root]),
+        targets: collect_chromium_history_files(&history_roots),
         action: CleanActionKind::ExactFiles,
         scanned_bytes: 0,
         scanned_files: 0,
@@ -2608,16 +2690,17 @@ pub fn export_report_xlsx(report: &CleanReport, out_path: &Path) -> anyhow::Resu
 }
 
 fn find_headless_browser_exe() -> Option<PathBuf> {
-    let candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    let bases = [env_path("ProgramFiles(x86)"), env_path("ProgramFiles")];
+    let rels = [
+        ("Microsoft", "Edge", "Application", "msedge.exe"),
+        ("Google", "Chrome", "Application", "chrome.exe"),
     ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if p.is_file() {
-            return Some(p);
+    for (vendor, product, sub, exe) in rels {
+        for base in bases.iter().flatten() {
+            let p = base.join(vendor).join(product).join(sub).join(exe);
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
@@ -3543,6 +3626,31 @@ mod tests {
         assert!(list_running_exe_names().len() > 5);
 
         let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn discover_browser_cache_roots_finds_chromium_and_gecko_dynamically() {
+        let base = std::env::temp_dir().join(format!("da_brw_disc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let edge_ud = base.join("Microsoft").join("Edge").join("User Data");
+        let chrome_ud = base.join("Google").join("Chrome").join("User Data");
+        let other_ud = base.join("CustomBrowser").join("User Data");
+        let gecko_cache = base.join("Vendor").join("App").join("Profiles").join("abc.default").join("cache2");
+        let jianying_ud = base.join("JianyingPro").join("User Data");
+
+        fs::create_dir_all(edge_ud.join("Default").join("Cache")).unwrap();
+        fs::create_dir_all(chrome_ud.join("Default").join("Code Cache")).unwrap();
+        fs::create_dir_all(other_ud.join("Default").join("GPUCache")).unwrap();
+        fs::create_dir_all(&gecko_cache).unwrap();
+        fs::create_dir_all(jianying_ud.join("Default")).unwrap();
+
+        let found = discover_browser_cache_roots(&base);
+        assert_eq!(found.edge_roots.len(), 1);
+        assert_eq!(found.chrome_roots.len(), 1);
+        assert_eq!(found.other_chromium_roots.len(), 1);
+        assert!(found.gecko_cache_dirs.contains(&gecko_cache));
+
         let _ = fs::remove_dir_all(&base);
     }
 }

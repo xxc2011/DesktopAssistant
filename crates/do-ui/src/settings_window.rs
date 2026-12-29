@@ -16,6 +16,9 @@ use do_services::autoclicker;
 use do_services::ntp;
 use do_services::wallpaper;
 use do_services::weather;
+use do_services::wol;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -28,15 +31,18 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetWindowLongPtrW, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, HMENU,
-    IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_TIMER,
-    WM_USER, WNDCLASSW, WS_EX_APPWINDOW, WS_POPUP,
+    GetWindowLongPtrW, IsWindow, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SetCursor,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, HMENU,
+    IDC_ARROW, IDC_HAND, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW,
+    WM_CLOSE, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_APPWINDOW, WS_POPUP,
 };
 
 const WM_WINKEY_CAPTURED: u32 = WM_USER + 77;
 const WM_SETTINGS_ASYNC_DONE: u32 = WM_USER + 78;
+const WM_SETTINGS_SWITCH_TAB: u32 = WM_USER + 79;
+
+static ACTIVE_SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
 
 enum SettingsAsyncResult {
     Wallpaper {
@@ -56,6 +62,22 @@ enum SettingsAsyncResult {
         city_code: String,
         city: String,
         auto_locate: bool,
+        status: String,
+    },
+    WolWake {
+        status: String,
+        logs: Vec<String>,
+        probe_update: Option<(String, wol::ProbeStatus)>,
+    },
+    WolScan {
+        devices: Vec<wol::LanDiscoveredDevice>,
+        status: String,
+    },
+    WolProbe {
+        results: Vec<(String, wol::ProbeStatus)>,
+        status: String,
+    },
+    WolRelayTest {
         status: String,
     },
 }
@@ -78,6 +100,7 @@ const TABS: &[&str] = &[
     "一键直达",
     "定时提醒",
     "数据与关于",
+    "网络唤醒",
 ];
 
 const TABS_EN: &[&str] = &[
@@ -98,7 +121,19 @@ const TABS_EN: &[&str] = &[
     "Quick Actions",
     "Reminders",
     "Data & About",
+    "Wake-on-LAN",
 ];
+
+const NAV_GROUPS: &[(&str, &str, &[usize])] = &[
+    ("基础与外观", "Appearance", &[0, 3, 4, 5, 9]),
+    ("桌面组件", "Widgets", &[7, 6, 8]),
+    ("效率工具", "Productivity", &[10, 1, 2, 13, 12, 14]),
+    ("定时与网络", "Network & Time", &[15, 11, 17]),
+    ("系统", "System", &[16]),
+];
+
+const SIDEBAR_W: f32 = 176.0;
+const CONTENT_X: f32 = 204.0;
 
 fn tab_label(idx: usize) -> &'static str {
     if i18n::is_en() {
@@ -192,6 +227,12 @@ struct SettingsState {
     sel_pin_box_idx: usize,
     sel_pin_item_idx: usize,
     sel_reminder_idx: usize,
+    sel_wol_idx: usize,
+    wol_probes: HashMap<String, wol::ProbeStatus>,
+    wol_logs: Vec<String>,
+    sidebar_scroll_y: f32,
+    sidebar_max_scroll: f32,
+    hover_cmd: String,
     drives: Vec<DriveOption>,
     drives_refreshed_note: String,
     sr_excl_scroll: usize,
@@ -222,6 +263,21 @@ pub fn show_settings_window(
     on_apply: Option<Arc<dyn Fn(AppConfig) + Send + Sync>>,
 ) -> Option<AppConfig> {
     let start_tab = resolve_start_tab(start_page);
+    let existing = ACTIVE_SETTINGS_HWND.load(Ordering::SeqCst);
+    if existing != 0 {
+        let eh = HWND(existing as *mut _);
+        unsafe {
+            if IsWindow(eh).as_bool() {
+                if start_page.is_some() {
+                    let _ = PostMessageW(eh, WM_SETTINGS_SWITCH_TAB, WPARAM(start_tab), LPARAM(0));
+                }
+                let _ = ShowWindow(eh, SW_RESTORE);
+                try_force_foreground(eh);
+                return None;
+            }
+        }
+        ACTIVE_SETTINGS_HWND.store(0, Ordering::SeqCst);
+    }
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let cls = to_wide("DesktopOrganizerSettingsWnd");
@@ -238,7 +294,7 @@ pub fn show_settings_window(
         let wa_w = (wa.right - wa.left).max(640);
         let wa_h = (wa.bottom - wa.top).max(400);
         let eff_scale = (do_core::native::dpi_scale() as f32) * crate::d2d::global_font_scale();
-        let w = ((980.0 * eff_scale).round() as i32).min((wa_w - 16).max(640));
+        let w = ((1140.0 * eff_scale).round() as i32).min((wa_w - 16).max(640));
         let h = ((680.0 * eff_scale).round() as i32).min((wa_h - 16).max(400));
         let x = (wa.left + (wa_w - w) / 2).max((wa.left + 8).max(8));
         let y = (wa.top + (wa_h - h) / 2).max((wa.top + 8).max(8));
@@ -294,6 +350,12 @@ pub fn show_settings_window(
             hotkey_conflicts: Vec::new(),
             own_hotkeys,
             sel_reminder_idx: 0,
+            sel_wol_idx: 0,
+            wol_probes: HashMap::new(),
+            wol_logs: wol::recent_logs(),
+            sidebar_scroll_y: 0.0,
+            sidebar_max_scroll: 0.0,
+            hover_cmd: String::new(),
             hits: Vec::new(),
             content_bottom_y: 0.0,
             active_slider: None,
@@ -319,6 +381,7 @@ pub fn show_settings_window(
         .ok()?;
         crate::menu::apply_window_app_icon(hwnd);
         st.hwnd = hwnd;
+        ACTIVE_SETTINGS_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
         st.surface = HwndSurface::new(hwnd, w as u32, h as u32).ok();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, st_ptr as isize);
 
@@ -338,6 +401,7 @@ pub fn show_settings_window(
         crate::d2d::set_global_text_scale(committed.appearance.text_scale as f32);
 
         st.win_recorder = None;
+        ACTIVE_SETTINGS_HWND.store(0, Ordering::SeqCst);
         let _ = KillTimer(hwnd, TIMER_MEM_REFRESH);
         let _ = DestroyWindow(hwnd);
 
@@ -364,6 +428,7 @@ fn resolve_start_tab(page: Option<&str>) -> usize {
         "Translate" | "截图翻译" => "翻译",
         "Quick Actions" => "一键直达",
         "Reminders" => "定时提醒",
+        "Wake-on-LAN" | "WoL" | "wol" | "网络唤醒" => "网络唤醒",
         "Data & About" => "数据与关于",
         other => other,
     };
@@ -413,6 +478,12 @@ unsafe extern "system" fn settings_wnd_proc(
             let _ = EndPaint(hwnd, &ps);
             return LRESULT(0);
         }
+        WM_SETTINGS_SWITCH_TAB => {
+            st.active_tab = wparam.0.min(TABS.len().saturating_sub(1));
+            st.scroll_y = 0.0;
+            let _ = InvalidateRect(hwnd, None, false);
+            return LRESULT(0);
+        }
         WM_SETTINGS_ASYNC_DONE => {
             let items: Vec<SettingsAsyncResult> = {
                 let mut q = st.async_results.lock();
@@ -441,6 +512,57 @@ unsafe extern "system" fn settings_wnd_proc(
                             st.cfg.weather.city = city;
                             st.cfg.weather.auto_locate = auto_locate;
                         }
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::WolWake { status, logs, probe_update } => {
+                        st.wol_logs = logs;
+                        if let Some((id, ps)) = probe_update {
+                            st.wol_probes.insert(id, ps);
+                        }
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::WolScan { devices, status } => {
+                        st.status_msg = status;
+                        let existing_macs: Vec<String> = st.cfg.wol.devices.iter().map(|d| d.mac.clone()).collect();
+                        let picked = dialogs::pick_lan_discovered_devices(&devices, &existing_macs);
+                        if !picked.is_empty() {
+                            let mut added = 0usize;
+                            for d in picked {
+                                let mac_u = d.mac.to_ascii_uppercase();
+                                if st.cfg.wol.devices.iter().any(|x| x.mac.eq_ignore_ascii_case(&mac_u)) {
+                                    continue;
+                                }
+                                let id = format!("wol_{}_{}", chrono::Local::now().timestamp_millis(), added);
+                                st.cfg.wol.devices.push(do_core::config::WolDevice {
+                                    id,
+                                    name: format!("PC-{}", d.ip.split('.').last().unwrap_or("LAN")),
+                                    mac: mac_u,
+                                    broadcast: d.subnet_broadcast,
+                                    port: 9,
+                                    check_host: d.ip,
+                                    mode: "lan".to_string(),
+                                    ..Default::default()
+                                });
+                                added += 1;
+                            }
+                            if added > 0 {
+                                st.sel_wol_idx = st.cfg.wol.devices.len().saturating_sub(1);
+                                st.status_msg = format!(
+                                    "{} {} {}",
+                                    tr("已导入", "Imported"),
+                                    added,
+                                    tr("台设备（点击右下角「保存」生效）", "device(s) — click Save to persist")
+                                );
+                            }
+                        }
+                    }
+                    SettingsAsyncResult::WolProbe { results, status } => {
+                        for (id, ps) in results {
+                            st.wol_probes.insert(id, ps);
+                        }
+                        st.status_msg = status;
+                    }
+                    SettingsAsyncResult::WolRelayTest { status } => {
                         st.status_msg = status;
                     }
                 }
@@ -510,9 +632,29 @@ unsafe extern "system" fn settings_wnd_proc(
                 return LRESULT(0);
             }
         }
+        WM_SETCURSOR => {
+            if (lparam.0 & 0xFFFF) == 1 && !st.hover_cmd.is_empty() {
+                if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(cur);
+                    return LRESULT(1);
+                }
+            }
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
-            st.scroll_y = (st.scroll_y - delta * 48.0).clamp(0.0, 900.0);
+            let mut pt = windows::Win32::Foundation::POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
+            let sc = crate::d2d::effective_scale(hwnd).max(0.5);
+            let mx = (pt.x as f32) / sc;
+            if mx < SIDEBAR_W + 16.0 {
+                st.sidebar_scroll_y =
+                    (st.sidebar_scroll_y - delta * 44.0).clamp(0.0, st.sidebar_max_scroll);
+            } else {
+                st.scroll_y = (st.scroll_y - delta * 48.0).clamp(0.0, 900.0);
+            }
             let _ = InvalidateRect(hwnd, None, false);
             return LRESULT(0);
         }
@@ -576,6 +718,21 @@ unsafe extern "system" fn settings_wnd_proc(
                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
                 );
                 return LRESULT(0);
+            }
+            let my = (((lparam.0 >> 16) & 0xFFFF) as i16 as f32) / sc;
+            let next_hover = st
+                .hits
+                .iter()
+                .rev()
+                .find(|(c, rc)| matches!(c, HitControl::Click(_)) && rc.contains(x, my))
+                .and_then(|(c, _)| match c {
+                    HitControl::Click(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if next_hover != st.hover_cmd {
+                st.hover_cmd = next_hover;
+                let _ = InvalidateRect(hwnd, None, false);
             }
         }
         WM_LBUTTONUP => {
@@ -2653,6 +2810,221 @@ fn handle_settings_click(st: &mut SettingsState, cmd: &str) {
                 let _ = def_dir;
             }
         }
+        // Tab 17: Wake-on-LAN
+        "wol_enabled" => st.cfg.wol.enabled = !st.cfg.wol.enabled,
+        "wol_tray" => st.cfg.wol.show_in_tray = !st.cfg.wol.show_in_tray,
+        "wol_pkt_cycle" => {
+            let cur = st.cfg.wol.packet_count.clamp(1, 5);
+            st.cfg.wol.packet_count = if cur >= 5 { 1 } else { cur + 1 };
+        }
+        "wol_add" => {
+            let def_bc = wol::list_local_ipv4_adapters()
+                .into_iter()
+                .find(|a| !a.is_virtual)
+                .map(|a| a.subnet_broadcast.to_string())
+                .unwrap_or_else(|| "255.255.255.255".to_string());
+            if let Some(dev) = dialogs::edit_wol_device(None, &def_bc) {
+                st.cfg.wol.devices.push(dev);
+                st.sel_wol_idx = st.cfg.wol.devices.len() - 1;
+                st.status_msg = tr("已新增唤醒设备（点击右下角「保存」持久化）", "Added WoL device (click Save to persist)").to_string();
+            }
+        }
+        "wol_edit" => {
+            if let Some(cur) = st.cfg.wol.devices.get(st.sel_wol_idx).cloned() {
+                if let Some(updated) = dialogs::edit_wol_device(Some(&cur), &cur.broadcast) {
+                    st.cfg.wol.devices[st.sel_wol_idx] = updated;
+                    st.status_msg = tr("已更新唤醒设备（点击右下角「保存」生效）", "Updated WoL device (click Save to apply)").to_string();
+                }
+            }
+        }
+        "wol_del" => {
+            if !st.cfg.wol.devices.is_empty() && st.sel_wol_idx < st.cfg.wol.devices.len() {
+                let removed = st.cfg.wol.devices.remove(st.sel_wol_idx);
+                if st.sel_wol_idx >= st.cfg.wol.devices.len() {
+                    st.sel_wol_idx = st.cfg.wol.devices.len().saturating_sub(1);
+                }
+                st.wol_probes.remove(&removed.id);
+                st.status_msg = format!("{}{}", tr("已删除设备：", "Removed device: "), removed.name);
+            }
+        }
+        "wol_wake_one" => {
+            if let Some(dev) = st.cfg.wol.devices.get(st.sel_wol_idx).cloned() {
+                let wcfg = st.cfg.wol.clone();
+                st.status_msg = format!("{}{}…", tr("正在发送唤醒并等待上线：", "Waking "), dev.name);
+                let q = st.async_results.clone();
+                let hwnd_raw = st.hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    let (res, probe) = wol::wake_and_wait_online(&dev, &wcfg, 18);
+                    let status = match (&res, &probe) {
+                        (Ok(_), Some(wol::ProbeStatus::Online(ms))) => {
+                            format!("✓ {} {} ({ms}ms)", dev.name, tr("已开机上线！", "is now online!"))
+                        }
+                        (Ok(msg), _) => format!("✓ {msg}"),
+                        (Err(err), _) => format!("✗ {err}"),
+                    };
+                    q.lock().push(SettingsAsyncResult::WolWake {
+                        status,
+                        logs: wol::recent_logs(),
+                        probe_update: probe.map(|ps| (dev.id, ps)),
+                    });
+                    unsafe {
+                        let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                    }
+                });
+            }
+        }
+        "wol_wake_all" => {
+            let devs = st.cfg.wol.devices.clone();
+            if devs.is_empty() {
+                st.status_msg = tr("请先添加或扫描局域网设备", "No devices configured yet").to_string();
+            } else {
+                let wcfg = st.cfg.wol.clone();
+                st.status_msg = format!("{} {} {}…", tr("正在唤醒全部", "Waking all"), devs.len(), tr("台设备", "device(s)"));
+                let q = st.async_results.clone();
+                let hwnd_raw = st.hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    let mut ok = 0usize;
+                    let mut fail = 0usize;
+                    for d in &devs {
+                        if wol::wake_device(d, &wcfg).is_ok() {
+                            ok += 1;
+                        } else {
+                            fail += 1;
+                        }
+                    }
+                    q.lock().push(SettingsAsyncResult::WolWake {
+                        status: format!("{} {ok} · {} {fail}", tr("全部唤醒完成：成功", "Wake all done — OK:"), tr("失败", "Failed:")),
+                        logs: wol::recent_logs(),
+                        probe_update: None,
+                    });
+                    unsafe {
+                        let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                    }
+                });
+            }
+        }
+        "wol_probe_all" => {
+            let devs = st.cfg.wol.devices.clone();
+            if !devs.is_empty() {
+                st.status_msg = tr("正在检测设备在线状态…", "Probing device online status…").to_string();
+                let q = st.async_results.clone();
+                let hwnd_raw = st.hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    let mut results = Vec::new();
+                    let mut online = 0usize;
+                    for d in &devs {
+                        let ps = wol::probe_device_online(d);
+                        if matches!(ps, wol::ProbeStatus::Online(_)) {
+                            online += 1;
+                        }
+                        results.push((d.id.clone(), ps));
+                    }
+                    q.lock().push(SettingsAsyncResult::WolProbe {
+                        status: format!(
+                            "{} {online}/{}",
+                            tr("在线检测完成：在线", "Probe complete — Online:"),
+                            devs.len()
+                        ),
+                        results,
+                    });
+                    unsafe {
+                        let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                    }
+                });
+            }
+        }
+        "wol_scan_lan" => {
+            st.status_msg = tr("正在扫描局域网活跃设备…", "Scanning LAN for active devices…").to_string();
+            let q = st.async_results.clone();
+            let hwnd_raw = st.hwnd.0 as isize;
+            std::thread::spawn(move || {
+                let devices = wol::scan_lan_devices();
+                let status = format!("{} {} {}", tr("扫描完成，发现", "Scan complete — found"), devices.len(), tr("台局域网设备", "device(s)"));
+                q.lock().push(SettingsAsyncResult::WolScan { devices, status });
+                unsafe {
+                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                }
+            });
+        }
+        "wol_srv_toggle" => {
+            st.cfg.wol.relay_server.enabled = !st.cfg.wol.relay_server.enabled;
+            if st.cfg.wol.relay_server.enabled && st.cfg.wol.relay_server.token.trim().is_empty() {
+                st.cfg.wol.relay_server.token = wol::generate_relay_token();
+            }
+            wol::sync_relay_server(&st.cfg.wol.relay_server);
+            st.wol_logs = wol::recent_logs();
+            st.status_msg = if st.cfg.wol.relay_server.enabled {
+                tr("已启动本机唤醒中继服务（点击「保存」可开机自动启用）", "Local WoL relay server started (Save to persist)").to_string()
+            } else {
+                tr("已停止本机唤醒中继服务", "Local WoL relay server stopped").to_string()
+            };
+        }
+        "wol_srv_cfg" => {
+            if dialogs::edit_wol_relay_config("server", &mut st.cfg.wol) {
+                if st.cfg.wol.relay_server.enabled {
+                    wol::sync_relay_server(&st.cfg.wol.relay_server);
+                    st.wol_logs = wol::recent_logs();
+                }
+                st.status_msg = tr("已更新本机中继服务配置（点击「保存」持久化）", "Updated local relay config (Save to persist)").to_string();
+            }
+        }
+        "wol_srv_copy" => {
+            let adapters = wol::list_local_ipv4_adapters();
+            let ip = adapters
+                .iter()
+                .find(|a| a.is_tailscale)
+                .or_else(|| adapters.iter().find(|a| !a.is_virtual))
+                .map(|a| a.ip.to_string())
+                .unwrap_or_else(|| "127.0.0.1".to_string());
+            let url = format!("http://{}:{}", ip, st.cfg.wol.relay_server.port);
+            let _ = do_core::screenshot::copy_text_to_clipboard(&url);
+            st.status_msg = format!("{}{}", tr("已复制中继地址：", "Copied relay URL: "), url);
+        }
+        "wol_relay_cfg" => {
+            if dialogs::edit_wol_relay_config("da_relay", &mut st.cfg.wol) {
+                st.status_msg = tr("已更新远程桌面助手中继配置", "Updated remote relay settings").to_string();
+            }
+        }
+        "wol_relay_test" => {
+            let url = st.cfg.wol.da_relay_url.clone();
+            let tok = st.cfg.wol.da_relay_token.clone();
+            st.status_msg = tr("正在测试远程中继连通性…", "Testing remote relay…").to_string();
+            let q = st.async_results.clone();
+            let hwnd_raw = st.hwnd.0 as isize;
+            std::thread::spawn(move || {
+                let status = match wol::test_da_relay(&url, &tok) {
+                    Ok(m) => m,
+                    Err(e) => format!("✗ {e}"),
+                };
+                q.lock().push(SettingsAsyncResult::WolRelayTest { status });
+                unsafe {
+                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_SETTINGS_ASYNC_DONE, WPARAM(0), LPARAM(0));
+                }
+            });
+        }
+        "wol_ssh_cfg" => {
+            if dialogs::edit_wol_relay_config("ssh", &mut st.cfg.wol) {
+                st.status_msg = tr("已更新 SSH 中继配置", "Updated SSH relay settings").to_string();
+            }
+        }
+        "wol_wh_cfg" => {
+            if dialogs::edit_wol_relay_config("webhook", &mut st.cfg.wol) {
+                st.status_msg = tr("已更新 Webhook 中继配置", "Updated Webhook relay settings").to_string();
+            }
+        }
+        "wol_diag" => {
+            dialogs::msg_info(
+                tr("本机网卡 WoL 体检与配置指引", "Local NIC WoL Diagnostics"),
+                &wol::local_wol_diagnostics_text(),
+            );
+        }
+        other if other.starts_with("wol_pick_") => {
+            if let Ok(i) = other[9..].parse::<usize>() {
+                if i < st.cfg.wol.devices.len() {
+                    st.sel_wol_idx = i;
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -2758,65 +3130,103 @@ fn paint_settings(st: &mut SettingsState) {
     p.draw_text("×", close_rc.x, close_rc.y, close_rc.w, close_rc.h, 16.0, FontWeight::Bold, pal.text_sub, TextAlign::Center, true, false);
     st.hits.push((HitControl::Click("close".to_string()), close_rc));
 
-    // Pill tabs (always 1 single row; auto-scale if window width is constrained)
-    let tab_nat_w: Vec<f32> = (0..TABS.len())
-        .map(|i| {
-            let lbl = tab_label(i);
-            crate::d2d::measure_text(lbl, 11.0, FontWeight::SemiBold, 240.0).0 + 16.0
-        })
-        .collect();
-    let tab_gap = 4.0f32;
-    let total_tabs_w: f32 = tab_nat_w.iter().sum::<f32>() + ((TABS.len().saturating_sub(1)) as f32) * tab_gap;
-    let avail_tabs_w = (w - 32.0).max(200.0);
-    let tab_scale = if total_tabs_w > avail_tabs_w && total_tabs_w > 0.0 {
-        avail_tabs_w / total_tabs_w
-    } else {
-        1.0
-    };
-    let mut tx = 16.0;
-    let ty = 44.0;
-    for i in 0..TABS.len() {
-        let label = tab_label(i);
-        let tw = (tab_nat_w[i] * tab_scale).max(28.0);
-        let rc = RectF::new(tx, ty, tw, 25.0);
-        let active = i == st.active_tab;
-        if active {
-            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 12.5, pal.accent);
-        } else {
-            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 12.5, pal.panel_sub);
-        }
+    // Left grouped sidebar navigation (Win11 Settings style) + right two-column content area
+    let footer_h = 52.0;
+    let fy = h - footer_h;
+    let content_top = 46.0;
+    let content_h = (fy - content_top).max(120.0);
+    p.draw_line(16.0, 40.0, w - 16.0, 40.0, pal.divider.with_alpha(90), 1.0);
+
+    let sb_x = 10.0;
+    let sb_y = content_top;
+    let sb_w = SIDEBAR_W;
+    let sb_h = content_h - 6.0;
+    p.fill_rounded_rect(sb_x, sb_y, sb_w, sb_h, 8.0, pal.panel_sub.with_alpha(150));
+    p.draw_line(sb_x + sb_w + 8.0, content_top, sb_x + sb_w + 8.0, fy - 4.0, pal.divider.with_alpha(120), 1.0);
+
+    let mut sb_total_h = 8.0f32;
+    for (_, _, idxs) in NAV_GROUPS {
+        sb_total_h += 18.0 + (idxs.len() as f32) * 23.0 + 4.0;
+    }
+    st.sidebar_max_scroll = (sb_total_h - sb_h).max(0.0);
+    st.sidebar_scroll_y = st.sidebar_scroll_y.clamp(0.0, st.sidebar_max_scroll);
+
+    p.push_clip(sb_x, sb_y, sb_w, sb_h);
+    let mut ny = sb_y + 4.0 - st.sidebar_scroll_y;
+    for (g_zh, g_en, idxs) in NAV_GROUPS {
+        let g_lbl = tr(g_zh, g_en);
         p.draw_text(
-            label,
-            rc.x,
-            rc.y,
-            rc.w,
-            rc.h,
-            if tab_scale < 0.92 { 10.2 } else { 11.0 },
-            if active { FontWeight::SemiBold } else { FontWeight::Normal },
-            if active { Rgba::rgb(255, 255, 255) } else { pal.text_body },
-            TextAlign::Center,
+            g_lbl,
+            sb_x + 12.0,
+            ny,
+            sb_w - 20.0,
+            17.0,
+            9.5,
+            FontWeight::SemiBold,
+            pal.text_sub.with_alpha(190),
+            TextAlign::Left,
             true,
             false,
         );
-        st.hits.push((HitControl::Click(format!("tab_{}", i)), rc));
-        tx += tw + tab_gap;
+        ny += 18.0;
+        for &tab_idx in *idxs {
+            let label = tab_label(tab_idx);
+            let cmd = format!("tab_{tab_idx}");
+            let rrc = RectF::new(sb_x + 6.0, ny, sb_w - 12.0, 22.0);
+            let active = tab_idx == st.active_tab;
+            let hov = st.hover_cmd == cmd;
+            if active {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 5.0, pal.accent.with_alpha(38));
+                p.fill_rounded_rect(rrc.x + 2.0, rrc.y + 4.0, 3.0, rrc.h - 8.0, 1.5, pal.accent);
+            } else if hov {
+                p.fill_rounded_rect(rrc.x, rrc.y, rrc.w, rrc.h, 5.0, pal.panel_border.with_alpha(80));
+            }
+            p.draw_text(
+                label,
+                rrc.x + 12.0,
+                rrc.y,
+                rrc.w - 18.0,
+                rrc.h,
+                11.0,
+                if active { FontWeight::SemiBold } else { FontWeight::Normal },
+                if active { pal.accent_text } else { pal.text_body },
+                TextAlign::Left,
+                true,
+                false,
+            );
+            let vt = rrc.y.max(sb_y);
+            let vb = (rrc.y + rrc.h).min(sb_y + sb_h);
+            if vb > vt {
+                st.hits.push((HitControl::Click(cmd), RectF::new(rrc.x, vt, rrc.w, vb - vt)));
+            }
+            ny += 23.0;
+        }
+        ny += 4.0;
+    }
+    p.pop_clip();
+
+    if st.sidebar_max_scroll > 1.0 {
+        let tx = sb_x + sb_w - 5.0;
+        let ty = sb_y + 4.0;
+        let th = (sb_h - 8.0).max(20.0);
+        p.fill_rounded_rect(tx, ty, 3.0, th, 1.5, pal.panel_border.with_alpha(60));
+        let thumb_h = ((sb_h / sb_total_h.max(1.0)) * th).clamp(24.0, th);
+        let ratio = (st.sidebar_scroll_y / st.sidebar_max_scroll).clamp(0.0, 1.0);
+        let thumb_y = ty + ratio * (th - thumb_h).max(0.0);
+        p.fill_rounded_rect(tx, thumb_y, 3.0, thumb_h, 1.5, pal.text_sub.with_alpha(150));
     }
 
-    let content_top = ty + 36.0;
-    let footer_h = 52.0;
-    let content_h = (h - content_top - footer_h).max(120.0);
-    p.draw_line(16.0, content_top - 4.0, w - 16.0, content_top - 4.0, pal.divider, 1.0);
-
-    // Two-column layout geometry
-    let col_gap = 22.0;
-    let col_w = (w - 36.0 - col_gap) * 0.5;
-    let lx = 18.0;
+    // Two-column layout geometry inside right content viewport
+    let col_gap = 20.0;
+    let content_w = (w - CONTENT_X - 16.0).max(400.0);
+    let col_w = (content_w - col_gap) * 0.5;
+    let lx = CONTENT_X;
     let rx = lx + col_w + col_gap;
     let base_y = content_top + 6.0 - st.scroll_y;
     st.content_bottom_y = content_top + 280.0;
 
     let content_hits_start = st.hits.len();
-    p.push_clip(12.0, content_top, w - 24.0, content_h);
+    p.push_clip(CONTENT_X - 6.0, content_top, content_w + 12.0, content_h);
     match st.active_tab {
         0 => draw_tab_general(&p, st, lx, rx, base_y, col_w),
         1 => draw_tab_screenshot(&p, st, lx, rx, base_y, col_w),
@@ -2834,12 +3244,10 @@ fn paint_settings(st: &mut SettingsState) {
         13 => draw_tab_translate(&p, st, lx, rx, base_y, col_w),
         14 => draw_tab_quick_actions(&p, st, lx, rx, base_y, col_w),
         15 => draw_tab_reminders(&p, st, lx, rx, base_y, col_w),
+        17 => draw_tab_wol(&p, st, lx, rx, base_y, col_w),
         _ => draw_tab_data_about(&p, st, lx, rx, base_y, col_w),
     }
     p.pop_clip();
-
-    // Footer bar: status message + Save / Cancel
-    let fy = h - footer_h;
 
     // Measure full unclipped content extent first so auto-fit height stays accurate,
     // then clip newly-added content hits strictly to the visible viewport `content_top..=fy`.
@@ -2870,9 +3278,9 @@ fn paint_settings(st: &mut SettingsState) {
 
     let _ = surf.end_draw();
 
-    // Auto-fit window width (single-row tabs) & height (active tab content) within taskbar-excluded work area
-    let desired_dip_w = (total_tabs_w + 36.0).max(960.0);
-    let desired_dip_h = (max_ctrl_bottom + 24.0 + footer_h).max(460.0);
+    // Auto-fit window width (grouped sidebar + roomy 2-col area) & height within work area
+    let desired_dip_w = 1140.0f32;
+    let desired_dip_h = (max_ctrl_bottom + 24.0 + footer_h).max(640.0);
     let wa = work_area();
     let cur_phys_h = crc.bottom;
     let cur_phys_w = crc.right;
@@ -5552,6 +5960,404 @@ fn draw_tab_data_about(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0
         false,
     );
     st.content_bottom_y = foot_y + foot_h + st.scroll_y;
+}
+
+fn draw_tab_wol(p: &Painter, st: &mut SettingsState, lx: f32, rx: f32, y0: f32, cw: f32) {
+    let mut ly = y0;
+    let mut ry = y0;
+    let pal = st.pal;
+
+    // Left column: Devices + Wake actions + Recent logs
+    section_title(p, &pal, tr("网络唤醒设备", "Wake-on-LAN Devices"), lx, &mut ly, cw);
+    checkbox_row(p, st, "wol_enabled", tr("启用网络唤醒功能", "Enable Wake-on-LAN"), st.cfg.wol.enabled, lx, &mut ly, cw);
+    checkbox_row(p, st, "wol_tray", tr("在托盘右键显示「网络唤醒」快捷子菜单", "Show Wake-on-LAN submenu in tray"), st.cfg.wol.show_in_tray, lx, &mut ly, cw);
+    ly += 4.0;
+
+    if st.cfg.wol.devices.is_empty() {
+        p.fill_rounded_rect(lx, ly, cw, 64.0, 8.0, pal.panel_sub);
+        p.stroke_rounded_rect(lx, ly, cw, 64.0, 8.0, pal.panel_border, 1.0, false);
+        p.draw_text(
+            tr(
+                "尚未添加唤醒设备。\n可点击下方「扫描局域网」一键导入，或点「+ 新增」手动添加。",
+                "No devices yet. Click Scan LAN to import or + Add manually.",
+            ),
+            lx + 14.0,
+            ly + 14.0,
+            cw - 28.0,
+            38.0,
+            11.0,
+            FontWeight::Normal,
+            pal.text_sub,
+            TextAlign::Center,
+            false,
+            true,
+        );
+        ly += 74.0;
+    } else {
+        for (i, d) in st.cfg.wol.devices.iter().take(6).enumerate() {
+            let row_h = 44.0;
+            let rc = RectF::new(lx, ly, cw, row_h);
+            let sel = i == st.sel_wol_idx;
+            let cmd = format!("wol_pick_{i}");
+            let hov = st.hover_cmd == cmd;
+            let bg = if sel {
+                pal.accent.with_alpha(36)
+            } else if hov {
+                pal.panel_border.with_alpha(70)
+            } else {
+                pal.panel_sub
+            };
+            p.fill_rounded_rect(rc.x, rc.y, rc.w, rc.h, 6.0, bg);
+            p.stroke_rounded_rect(
+                rc.x,
+                rc.y,
+                rc.w,
+                rc.h,
+                6.0,
+                if sel { pal.accent.with_alpha(180) } else { pal.panel_border },
+                1.0,
+                false,
+            );
+            if sel {
+                p.fill_rounded_rect(rc.x + 2.0, rc.y + 8.0, 3.0, row_h - 16.0, 1.5, pal.accent);
+            }
+            let status_dot = match st.wol_probes.get(&d.id) {
+                Some(wol::ProbeStatus::Online(_)) => Rgba::rgb(0x16, 0xA3, 0x4A),
+                Some(wol::ProbeStatus::Offline) => Rgba::rgb(0xDC, 0x26, 0x26),
+                _ => pal.text_sub.with_alpha(130),
+            };
+            p.fill_ellipse(rc.x + 15.0, rc.y + 15.0, 4.0, 4.0, status_dot);
+            let title_disp = if d.name.trim().is_empty() { d.mac.as_str() } else { d.name.as_str() };
+            let badge_txt = wol::mode_label(&d.mode);
+            let badge_w = 78.0;
+            p.draw_text(
+                title_disp,
+                rc.x + 25.0,
+                rc.y + 4.0,
+                (cw - 36.0 - badge_w).max(60.0),
+                18.0,
+                12.0,
+                if sel { FontWeight::Bold } else { FontWeight::SemiBold },
+                pal.text,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            p.fill_rounded_rect(rc.x + rc.w - badge_w - 8.0, rc.y + 5.0, badge_w, 17.0, 4.0, pal.accent.with_alpha(26));
+            p.draw_text(badge_txt, rc.x + rc.w - badge_w - 8.0, rc.y + 5.0, badge_w, 17.0, 9.5, FontWeight::SemiBold, pal.accent_text, TextAlign::Center, true, false);
+
+            let sched_txt = if d.schedule_enabled {
+                format!(" · ⏰ {} {}", d.schedule_time, wol::repeat_label(&d.schedule_repeat))
+            } else {
+                String::new()
+            };
+            let ping_txt = match st.wol_probes.get(&d.id) {
+                Some(wol::ProbeStatus::Online(ms)) => format!(" · {ms}ms"),
+                Some(wol::ProbeStatus::Offline) => format!(" · {}", tr("离线", "Offline")),
+                _ => String::new(),
+            };
+            p.draw_text(
+                &format!("{}{}{}", d.mac, sched_txt, ping_txt),
+                rc.x + 25.0,
+                rc.y + 23.0,
+                cw - 34.0,
+                16.0,
+                10.0,
+                FontWeight::Normal,
+                pal.text_sub,
+                TextAlign::Left,
+                true,
+                false,
+            );
+            st.hits.push((HitControl::Click(cmd), rc));
+            ly += row_h + 5.0;
+        }
+        ly += 3.0;
+    }
+
+    // Wake action row 1
+    let g = 6.0;
+    let b1 = ((cw - g * 2.0) * 0.44).round();
+    let b2 = ((cw - g * 2.0) * 0.28).round();
+    let b3 = cw - g * 2.0 - b1 - b2;
+    button_rect(p, st, "wol_wake_one", tr("⚡ 立即唤醒选中", "⚡ Wake Selected"), true, lx, ly, b1, 29.0);
+    button_rect(p, st, "wol_wake_all", tr("全部唤醒", "Wake All"), false, lx + b1 + g, ly, b2, 29.0);
+    button_rect(p, st, "wol_probe_all", tr("检测在线", "Probe"), false, lx + b1 + b2 + g * 2.0, ly, b3, 29.0);
+    ly += 35.0;
+
+    // Device CRUD + LAN scan row 2
+    let bw = ((cw - g * 3.0) * 0.23).round();
+    let scan_w = cw - g * 3.0 - bw * 3.0;
+    button_rect(p, st, "wol_add", tr("+ 新增", "+ Add"), false, lx, ly, bw, 27.0);
+    button_rect(p, st, "wol_edit", tr("编辑", "Edit"), false, lx + bw + g, ly, bw, 27.0);
+    button_rect(p, st, "wol_del", tr("删除", "Delete"), false, lx + (bw + g) * 2.0, ly, bw, 27.0);
+    button_rect(p, st, "wol_scan_lan", tr("扫描局域网", "Scan LAN"), false, lx + (bw + g) * 3.0, ly, scan_w, 27.0);
+    ly += 37.0;
+
+    // Recent wake logs
+    section_title(p, &pal, tr("最近唤醒记录", "Recent Wake Logs"), lx, &mut ly, cw);
+    if st.wol_logs.is_empty() {
+        p.draw_text(tr("暂无唤醒记录", "No wake activity yet."), lx, ly, cw, 18.0, 10.5, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+        ly += 22.0;
+    } else {
+        for line in st.wol_logs.iter().take(4) {
+            p.draw_text(line, lx, ly, cw, 18.0, 10.0, FontWeight::Normal, pal.text_body, TextAlign::Left, true, false);
+            ly += 19.0;
+        }
+    }
+
+    // Right column: Tailscale / Local Relay Server + Remote Relays + Diagnostics
+    section_title(p, &pal, tr("Tailscale 与中继唤醒", "Tailscale & Relay Wake"), rx, &mut ry, cw);
+    let adapters = wol::list_local_ipv4_adapters();
+    let ts_ip = adapters.iter().find(|a| a.is_tailscale).map(|a| a.ip.to_string());
+    let lan_info = adapters.iter().find(|a| !a.is_virtual);
+    p.fill_rounded_rect(rx, ry, cw, 48.0, 7.0, pal.panel_sub);
+    p.stroke_rounded_rect(rx, ry, cw, 48.0, 7.0, pal.panel_border, 1.0, false);
+    let line1 = match ts_ip {
+        Some(ref ip) => format!("{} {}", tr("✓ 本机 Tailscale IP：", "✓ Tailscale IP:"), ip),
+        None => tr("• 本机未检测到 Tailscale（可仅用局域网或填写远程中继）", "• Tailscale not detected on this PC").to_string(),
+    };
+    let line2 = match lan_info {
+        Some(a) => format!("LAN: {}  ·  MAC: {}", a.ip, if a.mac.is_empty() { "N/A" } else { &a.mac }),
+        None => tr("未检测到活动物理网卡", "No active physical NIC detected").to_string(),
+    };
+    p.draw_text(&line1, rx + 10.0, ry + 6.0, cw - 20.0, 18.0, 10.5, FontWeight::SemiBold, if ts_ip.is_some() { Rgba::rgb(0x16, 0xA3, 0x4A) } else { pal.text_body }, TextAlign::Left, true, false);
+    p.draw_text(&line2, rx + 10.0, ry + 25.0, cw - 20.0, 17.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+    ry += 56.0;
+
+    // Built-in local relay server
+    let (srv_running, srv_addr) = wol::relay_server_status();
+    checkbox_row(
+        p,
+        st,
+        "wol_srv_toggle",
+        if srv_running {
+            tr("本机作为唤醒中继节点（运行中）", "Local WoL relay server (Running)")
+        } else {
+            tr("本机作为唤醒中继节点（供外网 Tailscale 调用）", "Host local WoL relay server (for Tailscale)")
+        },
+        st.cfg.wol.relay_server.enabled,
+        rx,
+        &mut ry,
+        cw,
+    );
+    let srv_lbl = if srv_running {
+        format!("{} http://{srv_addr}", tr("监听中：", "Listening:"))
+    } else {
+        format!("{}: {}", tr("端口", "Port"), st.cfg.wol.relay_server.port)
+    };
+    p.draw_text(&srv_lbl, rx + 24.0, ry - 4.0, cw - 24.0, 16.0, 10.0, FontWeight::Normal, pal.text_sub, TextAlign::Left, true, false);
+    ry += 16.0;
+    let hw = (cw - g) * 0.5;
+    button_rect(p, st, "wol_srv_cfg", tr("配置中继服务 / 密钥", "Server / Token"), false, rx, ry, hw, 26.0);
+    button_rect(p, st, "wol_srv_copy", tr("复制中继地址", "Copy Relay URL"), false, rx + hw + g, ry, hw, 26.0);
+    ry += 38.0;
+
+    // Remote Desktop Assistant Relay card
+    let r_summary = if st.cfg.wol.da_relay_url.trim().is_empty() {
+        tr("未配置（填入家里另一台电脑的 Tailscale IP:端口）", "Not set (remote Tailscale IP:port)").to_string()
+    } else {
+        st.cfg.wol.da_relay_url.clone()
+    };
+    p.draw_text(&format!("{} {}", tr("远程桌面助手中继：", "Remote DA Relay:"), r_summary), rx, ry, cw, 18.0, 10.5, FontWeight::Normal, pal.text_body, TextAlign::Left, true, false);
+    ry += 20.0;
+    button_rect(p, st, "wol_relay_cfg", tr("配置 Tailscale 中继", "Config Relay"), false, rx, ry, hw, 26.0);
+    button_rect(p, st, "wol_relay_test", tr("测试连通性", "Test Relay"), false, rx + hw + g, ry, hw, 26.0);
+    ry += 36.0;
+
+    // SSH & Webhook relays
+    let ssh_sum = if st.cfg.wol.ssh_host.trim().is_empty() {
+        tr("未配置（适配群晖 NAS / Linux / OpenWrt）", "Not set (Synology/Linux/OpenWrt)").to_string()
+    } else {
+        format!("{}:{}", st.cfg.wol.ssh_host, st.cfg.wol.ssh_port)
+    };
+    p.draw_text(&format!("{} {}", tr("SSH 中继：", "SSH Relay:"), ssh_sum), rx, ry, cw, 18.0, 10.5, FontWeight::Normal, pal.text_body, TextAlign::Left, true, false);
+    ry += 20.0;
+    let wh_sum = if st.cfg.wol.webhook_url.trim().is_empty() {
+        tr("未配置", "Unset").to_string()
+    } else {
+        st.cfg.wol.webhook_method.clone()
+    };
+    button_rect(p, st, "wol_ssh_cfg", tr("配置 SSH 中继…", "Config SSH…"), false, rx, ry, hw, 26.0);
+    button_rect(p, st, "wol_wh_cfg", &format!("Webhook ({wh_sum})"), false, rx + hw + g, ry, hw, 26.0);
+    ry += 38.0;
+
+    // Packet count + Local diagnostics
+    section_title(p, &pal, tr("发送参数与体检", "Send Options & Diagnostics"), rx, &mut ry, cw);
+    button_rect(
+        p,
+        st,
+        "wol_pkt_cycle",
+        &format!("{}{} {} ▾", tr("魔术包连发：", "Burst: "), st.cfg.wol.packet_count, tr("次", "pkts")),
+        false,
+        rx,
+        ry,
+        hw,
+        28.0,
+    );
+    button_rect(p, st, "wol_diag", tr("本机网卡体检与指引", "NIC Diagnostics"), false, rx + hw + g, ry, hw, 28.0);
+    ry += 36.0;
+
+    // Full-width two-column setup & testing guide card
+    let guide_y = ly.max(ry) + 10.0;
+    let total_w = (rx + cw) - lx;
+    let guide_h = 252.0;
+    p.fill_rounded_rect(lx, guide_y, total_w, guide_h, 8.0, pal.panel_sub);
+    p.stroke_rounded_rect(lx, guide_y, total_w, guide_h, 8.0, pal.panel_border, 1.0, false);
+
+    // Card header + quick LED tip badge
+    p.fill_rounded_rect(lx + 12.0, guide_y + 11.0, 3.5, 16.0, 1.5, pal.accent);
+    p.draw_text(
+        tr("网络唤醒完整配置与测试指引", "Wake-on-LAN Setup & Testing Guide"),
+        lx + 22.0,
+        guide_y + 8.0,
+        320.0,
+        22.0,
+        12.0,
+        FontWeight::Bold,
+        pal.text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    let led_tip = tr(
+        "关机看网口灯：亮/闪=供电正常 · 熄灭=ErP未关",
+        "NIC LED off after shutdown = check BIOS ErP",
+    );
+    let led_w = if i18n::is_en() { 268.0 } else { 286.0 };
+    let led_x = lx + total_w - led_w - 12.0;
+    p.fill_rounded_rect(led_x, guide_y + 9.0, led_w, 20.0, 5.0, pal.accent.with_alpha(28));
+    p.draw_text(
+        led_tip,
+        led_x + 6.0,
+        guide_y + 9.0,
+        led_w - 12.0,
+        20.0,
+        10.0,
+        FontWeight::SemiBold,
+        pal.accent_text,
+        TextAlign::Center,
+        true,
+        false,
+    );
+    p.draw_line(lx + 12.0, guide_y + 37.0, lx + total_w - 12.0, guide_y + 37.0, pal.divider.with_alpha(110), 1.0);
+
+    // Left guide column: Target PC 4-step checklist
+    let col_in_gap = 24.0;
+    let g_col_w = (total_w - 28.0 - col_in_gap) * 0.5;
+    let glx = lx + 14.0;
+    let grx = glx + g_col_w + col_in_gap;
+    p.draw_line(
+        glx + g_col_w + col_in_gap * 0.5,
+        guide_y + 44.0,
+        glx + g_col_w + col_in_gap * 0.5,
+        guide_y + guide_h - 12.0,
+        pal.divider.with_alpha(100),
+        1.0,
+    );
+
+    let mut gly = guide_y + 44.0;
+    p.draw_text(
+        tr("一、目标电脑（被唤醒机）准备清单", "1. Target PC Checklist"),
+        glx,
+        gly,
+        g_col_w,
+        18.0,
+        11.0,
+        FontWeight::SemiBold,
+        pal.accent_text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    gly += 22.0;
+    let left_items: [(&str, f32); 4] = [
+        (
+            tr(
+                "1. 插有线网线：绝大多数 Wi-Fi 无线网卡不支持关机唤醒，请使用有线网口连接路由器或交换机。",
+                "1. Use Ethernet: most Wi-Fi cards cannot wake from shutdown; connect via wired LAN.",
+            ),
+            34.0,
+        ),
+        (
+            tr(
+                "2. BIOS / UEFI 设置：开启 Wake on LAN / Power On By PCI-E；务必关闭 ErP Ready / EuP / Deep Sleep（否则关机后彻底断电）。",
+                "2. BIOS/UEFI: enable Wake on LAN / Power On By PCI-E and disable ErP Ready / EuP / Deep Sleep.",
+            ),
+            36.0,
+        ),
+        (
+            tr(
+                "3. Windows 网卡与电源：设备管理器 → 有线网卡属性 →「电源管理」勾选允许唤醒与仅幻数据包；「高级」启用魔术封包唤醒与关机网络唤醒；控制面板 → 电源选项中取消勾选「启用快速启动」。",
+                "3. Windows NIC & Power: enable Wake & Magic Packet in Device Manager (Power Mgmt + Advanced: Shutdown WoL); disable Fast Startup in Control Panel.",
+            ),
+            56.0,
+        ),
+        (
+            tr(
+                "4. 导入 MAC 与验证：开机时点上方「扫描局域网」一键导入；关机后保持插排通电，网口灯亮或微闪即可点「立即唤醒选中」。",
+                "4. Scan & Test: click Scan LAN while target PC is on to import MAC; keep AC power on after shutdown, verify NIC LED, then Wake.",
+            ),
+            42.0,
+        ),
+    ];
+    for (txt, h_est) in left_items {
+        p.draw_text(txt, glx, gly, g_col_w, h_est, 10.3, FontWeight::Normal, pal.text_body, TextAlign::Left, false, true);
+        gly += h_est + 4.0;
+    }
+
+    // Right guide column: Remote Tailscale / Relay guide
+    let mut gry = guide_y + 44.0;
+    p.draw_text(
+        tr("二、外网 Tailscale / 中继唤醒指引", "2. Remote Tailscale & Relay Guide"),
+        grx,
+        gry,
+        g_col_w,
+        18.0,
+        11.0,
+        FontWeight::SemiBold,
+        pal.accent_text,
+        TextAlign::Left,
+        true,
+        false,
+    );
+    gry += 22.0;
+    let right_items: [(&str, f32); 4] = [
+        (
+            tr(
+                "• 原理说明：电脑关机后系统与 Tailscale 均已离线，且三层隧道不透传局域网广播，需由目标网段内的在线节点中继转发魔术包。",
+                "• Why relay: Tailscale stops on shutdown and L3 tunnels do not pass L2 broadcasts; an online LAN peer must forward the packet.",
+            ),
+            36.0,
+        ),
+        (
+            tr(
+                "• 方式 A · 桌面助手中继（推荐）：目标局域网另一台常开电脑运行本软件并连 Tailscale → 开启「本机作为唤醒中继节点」→ 外出电脑在「配置 Tailscale 中继」填对端 IP:端口 与密钥，设备选「Tailscale 中继」（自动绕过代理直连）。",
+                "• Option A (DA Relay, recommended): run Desktop Assistant + Tailscale on an always-on LAN PC, enable local relay server, then set its Tailscale IP:port & token on your remote PC (bypasses proxy).",
+            ),
+            56.0,
+        ),
+        (
+            tr(
+                "• 方式 B · 群晖 NAS / Linux / OpenWrt（SSH）：NAS 连 Tailscale 并配免密 SSH →「配置 SSH 中继」填 user@100.x.y.z（默认内置 synonet --wake / wakeonlan / ether-wake），设备选「SSH 中继」。",
+                "• Option B (SSH Relay): connect Synology/Linux/OpenWrt via Tailscale with key-based SSH; set user@100.x.y.z (uses synonet --wake / wakeonlan / ether-wake).",
+            ),
+            44.0,
+        ),
+        (
+            tr(
+                "• 方式 C · Home Assistant / 路由器：在「Webhook」填入 URL 与模板（支持 {mac} {broadcast} {port}），设备选「Webhook」。",
+                "• Option C (Webhook): configure URL & body template with {mac} {broadcast} {port} for Home Assistant or router APIs.",
+            ),
+            34.0,
+        ),
+    ];
+    for (txt, h_est) in right_items {
+        p.draw_text(txt, grx, gry, g_col_w, h_est, 10.3, FontWeight::Normal, pal.text_body, TextAlign::Left, false, true);
+        gry += h_est + 4.0;
+    }
+
+    st.content_bottom_y = guide_y + guide_h + 8.0 + st.scroll_y;
 }
 
 #[cfg(test)]

@@ -3,9 +3,28 @@ window.DA_CHANGELOG_HOME_LIMIT = 10;
 
 window.DA_CHANGELOG = [
   {
-    version: "v2.4.29",
+    version: "v2.4.30",
     date: "2026-12-29",
     latest: true,
+    downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.30.exe",
+    titleZh: "新增网络唤醒（支持 Tailscale 中继 / SSH / Webhook）· 设置窗口左侧 5 分组导航与单实例 · 清理扫描动态化降误报",
+    titleEn: "Wake-on-LAN & Tailscale/SSH/Webhook Relay · 5-Group Settings Sidebar & Single-Instance · Dynamic Cleaner Hygiene",
+    itemsZh: [
+      "新增完整网络唤醒（Wake-on-LAN）模块：支持多网卡并发魔术包（含 SecureOn）、局域网 ARP 扫描导入、设备在线探测、定时开机（每日/法定工作日/周末/单次）与托盘快捷唤醒；内置带令牌认证的 Tailscale/局域网 HTTP 唤醒中继服务，同时支持 SSH 与 Webhook 远程唤醒，并附详细分步配置与测试指引。",
+      "设置窗口左侧导航重构：将 18 个设置页归纳为「基础与外观 / 桌面组件 / 效率工具 / 定时与网络 / 系统」5 大分组左侧边栏（支持独立滚轮滚动与手型悬停反馈），告别顶部拥挤标签栏。",
+      "设置窗口严格单实例保护：重复点击设置入口时自动唤醒并前置已有设置窗口，同时精准切换到目标页签，避免出现多个设置窗口。",
+      "安全与代码结构优化：电脑清理大师改为基于目录结构动态探测浏览器缓存（移除硬编码浏览器名称列表与敏感词文案）；新安装默认关闭开机自启与动态壁纸（老用户既有配置保持不变），减少杀软静态启发式误报。"
+    ],
+    itemsEn: [
+      "Full Wake-on-LAN (WoL) Suite: supports multi-NIC concurrent Magic Packets (with SecureOn), LAN ARP device scanning, online reachability probing, scheduled wake-ups (daily/workdays/weekends/once), and tray quick-wake menu; includes a built-in token-authenticated Tailscale/LAN HTTP relay server, SSH/Webhook remote wake, and an in-app step-by-step setup guide.",
+      "5-Group Left-Sidebar Settings Redesign: reorganized all 18 settings pages into 5 clear groups (General & Appearance, Desktop Widgets, Productivity, Scheduling & Network, System) with independent wheel scrolling and hand hover cursors.",
+      "Strict Settings Single-Instance Guard: reopening Settings automatically restores and focuses the existing window and switches directly to the requested tab instead of opening duplicates.",
+      "Security & Code Hygiene: refactored PC Cleaner to dynamically discover Chromium/Gecko cache directories without hardcoded browser lists or sensitive wording, and defaulted fresh installs to auto-start and live wallpaper off (preserving existing users' settings) to reduce AV heuristic false positives."
+    ]
+  },
+  {
+    version: "v2.4.29",
+    date: "2026-12-29",
     downloadUrl: "https://dl.xxc666.com/DesktopAssistant2.4.29.exe",
     titleZh: "天气默认自动定位与一站式城市搜索弹窗 · 电脑清理大师目录逐项打开与舒展排版 · 更新下载链路提速优化",
     titleEn: "Weather Auto-Location & Guided City Picker · Clickable PC Cleaner Paths · IPv4 & CDN Cache Optimizations",

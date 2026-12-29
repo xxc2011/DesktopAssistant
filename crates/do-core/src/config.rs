@@ -294,6 +294,8 @@ pub struct AppConfig {
     pub shutdown: ShutdownCfg,
     #[serde(default)]
     pub reminders: RemindersCfg,
+    #[serde(default)]
+    pub wol: WolCfg,
     #[serde(default = "BoxSpec::default_merged")]
     pub merged: BoxSpec,
     #[serde(default = "default_boxes")]
@@ -438,8 +440,190 @@ impl Default for RemindersCfg {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GeneralCfg {
+pub struct WolDevice {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mac: String,
+    #[serde(default = "default_wol_broadcast")]
+    pub broadcast: String,
+    #[serde(default = "default_wol_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub secure_on: String,
+    #[serde(default)]
+    pub check_host: String,
+    #[serde(default)]
+    pub check_port: u16,
+    /// `"lan"` | `"da_relay"` | `"ssh"` | `"webhook"`
+    #[serde(default = "default_wol_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub group: String,
+    /// Optional per-device override for Desktop Assistant relay URL.
+    #[serde(default)]
+    pub relay_url: String,
+    /// Optional per-device override for SSH target (e.g. `admin@100.x.y.z`).
+    #[serde(default)]
+    pub ssh_target: String,
+    #[serde(default)]
+    pub schedule_enabled: bool,
+    #[serde(default = "default_wol_sched_time")]
+    pub schedule_time: String,
+    /// `"daily"` | `"workdays"` | `"weekends"` | `"once"`
+    #[serde(default = "default_wol_sched_repeat")]
+    pub schedule_repeat: String,
+    #[serde(default)]
+    pub last_sched_date: String,
+}
+
+fn default_wol_broadcast() -> String {
+    "255.255.255.255".to_string()
+}
+fn default_wol_port() -> u16 {
+    9
+}
+fn default_wol_mode() -> String {
+    "lan".to_string()
+}
+fn default_wol_sched_time() -> String {
+    "08:50".to_string()
+}
+fn default_wol_sched_repeat() -> String {
+    "workdays".to_string()
+}
+
+impl Default for WolDevice {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            mac: String::new(),
+            broadcast: default_wol_broadcast(),
+            port: default_wol_port(),
+            secure_on: String::new(),
+            check_host: String::new(),
+            check_port: 0,
+            mode: default_wol_mode(),
+            group: String::new(),
+            relay_url: String::new(),
+            ssh_target: String::new(),
+            schedule_enabled: false,
+            schedule_time: default_wol_sched_time(),
+            schedule_repeat: default_wol_sched_repeat(),
+            last_sched_date: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WolRelayServerCfg {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_wol_bind")]
+    pub bind_addr: String,
+    #[serde(default = "default_wol_relay_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub token: String,
+}
+
+fn default_wol_bind() -> String {
+    "0.0.0.0".to_string()
+}
+fn default_wol_relay_port() -> u16 {
+    19527
+}
+
+impl Default for WolRelayServerCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_addr: default_wol_bind(),
+            port: default_wol_relay_port(),
+            token: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WolCfg {
     #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_in_tray: bool,
+    #[serde(default = "default_wol_packet_count")]
+    pub packet_count: u8,
+    #[serde(default)]
+    pub da_relay_url: String,
+    #[serde(default)]
+    pub da_relay_token: String,
+    #[serde(default)]
+    pub ssh_host: String,
+    #[serde(default = "default_wol_ssh_port")]
+    pub ssh_port: u16,
+    #[serde(default)]
+    pub ssh_key_path: String,
+    #[serde(default = "default_wol_ssh_cmd")]
+    pub ssh_cmd_template: String,
+    #[serde(default)]
+    pub webhook_url: String,
+    #[serde(default = "default_wol_webhook_method")]
+    pub webhook_method: String,
+    #[serde(default)]
+    pub webhook_header: String,
+    #[serde(default = "default_wol_webhook_body")]
+    pub webhook_body: String,
+    #[serde(default)]
+    pub relay_server: WolRelayServerCfg,
+    #[serde(default)]
+    pub devices: Vec<WolDevice>,
+}
+
+fn default_wol_packet_count() -> u8 {
+    3
+}
+fn default_wol_ssh_port() -> u16 {
+    22
+}
+fn default_wol_ssh_cmd() -> String {
+    "synonet --wake {mac} || wakeonlan -i {broadcast} -p {port} {mac} || ether-wake {mac}"
+        .to_string()
+}
+fn default_wol_webhook_method() -> String {
+    "POST".to_string()
+}
+fn default_wol_webhook_body() -> String {
+    r#"{"mac":"{mac}","broadcast":"{broadcast}","port":{port}}"#.to_string()
+}
+
+impl Default for WolCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            show_in_tray: true,
+            packet_count: default_wol_packet_count(),
+            da_relay_url: String::new(),
+            da_relay_token: String::new(),
+            ssh_host: String::new(),
+            ssh_port: default_wol_ssh_port(),
+            ssh_key_path: String::new(),
+            ssh_cmd_template: default_wol_ssh_cmd(),
+            webhook_url: String::new(),
+            webhook_method: default_wol_webhook_method(),
+            webhook_header: String::new(),
+            webhook_body: default_wol_webhook_body(),
+            relay_server: WolRelayServerCfg::default(),
+            devices: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeneralCfg {
+    #[serde(default)]
     pub auto_start: bool,
     #[serde(default = "default_true")]
     pub auto_organize_on_start: bool,
@@ -490,7 +674,7 @@ fn default_update_interval_days() -> i32 {
 impl Default for GeneralCfg {
     fn default() -> Self {
         Self {
-            auto_start: true,
+            auto_start: false,
             auto_organize_on_start: true,
             auto_collect_new: true,
             show_tray_icon: true,
@@ -955,7 +1139,7 @@ pub struct WallpaperDay {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WallpaperCfg {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default = "default_wp_history")]
     pub history_days: i32,
@@ -990,7 +1174,7 @@ fn default_wp_res() -> String {
 impl Default for WallpaperCfg {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             history_days: 30,
             keep_months: 12,
             resolution: default_wp_res(),
@@ -2946,6 +3130,7 @@ impl AppConfig {
             proxy: ProxyCfg::default(),
             shutdown: ShutdownCfg::default(),
             reminders: RemindersCfg::default(),
+            wol: WolCfg::default(),
             merged: BoxSpec::default_merged(),
             boxes: default_boxes(),
             pinned: HashMap::new(),
@@ -3412,6 +3597,47 @@ impl AppConfig {
         self.weather.refresh_hours = self.weather.refresh_hours.clamp(1.0, 24.0);
         if self.weather.city_code.trim().is_empty() {
             self.weather.auto_locate = true;
+        }
+        // Wake-on-LAN clamps
+        self.wol.packet_count = self.wol.packet_count.clamp(1, 5);
+        if self.wol.relay_server.port == 0 {
+            self.wol.relay_server.port = default_wol_relay_port();
+        }
+        self.wol.relay_server.port = self.wol.relay_server.port.clamp(1024, 65535);
+        if self.wol.relay_server.bind_addr.trim().is_empty() {
+            self.wol.relay_server.bind_addr = default_wol_bind();
+        }
+        if self.wol.ssh_port == 0 {
+            self.wol.ssh_port = default_wol_ssh_port();
+        }
+        if self.wol.ssh_cmd_template.trim().is_empty() {
+            self.wol.ssh_cmd_template = default_wol_ssh_cmd();
+        }
+        if !matches!(self.wol.webhook_method.as_str(), "GET" | "POST") {
+            self.wol.webhook_method = default_wol_webhook_method();
+        }
+        for (i, d) in self.wol.devices.iter_mut().enumerate() {
+            if d.id.trim().is_empty() {
+                d.id = format!("wol_{}", i + 1);
+            }
+            if d.broadcast.trim().is_empty() {
+                d.broadcast = default_wol_broadcast();
+            }
+            if d.port == 0 {
+                d.port = default_wol_port();
+            }
+            if !matches!(d.mode.as_str(), "lan" | "da_relay" | "ssh" | "webhook") {
+                d.mode = default_wol_mode();
+            }
+            if !matches!(
+                d.schedule_repeat.as_str(),
+                "daily" | "workdays" | "weekends" | "once"
+            ) {
+                d.schedule_repeat = default_wol_sched_repeat();
+            }
+            if d.schedule_time.trim().is_empty() {
+                d.schedule_time = default_wol_sched_time();
+            }
         }
         if !matches!(self.datetime.mode.as_str(), "day" | "week" | "month") {
             self.datetime.mode = "day".to_string();
@@ -4187,5 +4413,39 @@ mod tests {
             serde_json::from_str(r#"{"enabled":true,"city_code":"","city":""}"#).unwrap();
         empty_cfg.canonicalize();
         assert!(empty_cfg.weather.auto_locate);
+    }
+
+    #[test]
+    fn wol_config_defaults_and_canonicalize() {
+        let mut cfg = AppConfig::defaults();
+        assert!(cfg.wol.enabled);
+        assert!(cfg.wol.show_in_tray);
+        assert_eq!(cfg.wol.packet_count, 3);
+        assert!(!cfg.wol.relay_server.enabled);
+        assert_eq!(cfg.wol.relay_server.port, 19527);
+
+        cfg.wol.packet_count = 99;
+        cfg.wol.relay_server.port = 0;
+        cfg.wol.ssh_port = 0;
+        cfg.wol.webhook_method = "INVALID".to_string();
+        cfg.wol.devices.push(WolDevice {
+            name: "NAS".to_string(),
+            mac: "AA:BB:CC:DD:EE:FF".to_string(),
+            port: 0,
+            mode: "bad_mode".to_string(),
+            schedule_repeat: "bad_rep".to_string(),
+            broadcast: String::new(),
+            ..Default::default()
+        });
+        cfg.canonicalize();
+        assert_eq!(cfg.wol.packet_count, 5);
+        assert_eq!(cfg.wol.relay_server.port, 19527);
+        assert_eq!(cfg.wol.ssh_port, 22);
+        assert_eq!(cfg.wol.webhook_method, "POST");
+        assert_eq!(cfg.wol.devices[0].id, "wol_1");
+        assert_eq!(cfg.wol.devices[0].port, 9);
+        assert_eq!(cfg.wol.devices[0].mode, "lan");
+        assert_eq!(cfg.wol.devices[0].schedule_repeat, "workdays");
+        assert_eq!(cfg.wol.devices[0].broadcast, "255.255.255.255");
     }
 }

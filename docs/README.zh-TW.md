@@ -11,7 +11,7 @@
 > 一套軟體取代「桌面整理 + Everything 搜尋 + 截圖貼圖/錄影/OCR + 翻譯 + 多剪貼簿 + 加密便條 + 硬體監控 + 網路喚醒 + 滑鼠連點 + 電腦清理大師 + 定時關機」十餘款日常工具。
 
 <p align="center">
-  <img src="screenshots/desktop-overview.jpg" alt="桌面助手實機總覽" width="100%" />
+  <img src="../screenshot/desktop-overview.jpg" alt="桌面助手實機總覽" width="100%" />
 </p>
 
 ---

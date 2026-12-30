@@ -17,7 +17,7 @@
 > One lightweight native app replacing a dozen daily utilities: Desktop Organizer + Everything-like Search + Screenshot/Pin/Screen Recorder/OCR + Translator + Multi-Clipboard + Encrypted Sticky Notes + Hardware Monitor + Wake-on-LAN + Auto Clicker + PC Cleaner Master + Scheduled Power Tasks.
 
 <p align="center">
-  <img src="docs/screenshots/desktop-overview.jpg" alt="Desktop Assistant Overview — Translucent Desktop Boxes, Calendar, Weather & Hardware Monitor" width="100%" />
+  <img src="screenshot/desktop-overview.jpg" alt="Desktop Assistant Overview — Translucent Desktop Boxes, Calendar, Weather & Hardware Monitor" width="100%" />
 </p>
 
 ---
@@ -27,21 +27,21 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/fast-search.jpg" alt="Instant Search and In-Document Preview" width="100%" /><br/>
+      <img src="screenshot/fast-search.jpg" alt="Instant Search and In-Document Preview" width="100%" /><br/>
       <sub><b>Instant Search (Double-Ctrl)</b> — 1.55M indexed items with in-document content search &amp; live preview</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/pc-cleaner.jpg" alt="PC Cleaner Master" width="100%" /><br/>
+      <img src="screenshot/pc-cleaner.jpg" alt="PC Cleaner Master" width="100%" /><br/>
       <sub><b>PC Cleaner Master</b> — 3-tier risk cleanup, clickable locations, space analyzer &amp; lossless chat migration</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/settings-general.jpg" alt="Settings Window with 5-Group Sidebar" width="100%" /><br/>
+      <img src="screenshot/settings-general.jpg" alt="Settings Window with 5-Group Sidebar" width="100%" /><br/>
       <sub><b>Redesigned 5-Group Settings</b> — 18 panels organized cleanly with translucent themes &amp; per-panel opacity</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/settings-wol.jpg" alt="Wake-on-LAN and Tailscale Relay" width="100%" /><br/>
+      <img src="screenshot/settings-wol.jpg" alt="Wake-on-LAN and Tailscale Relay" width="100%" /><br/>
       <sub><b>Wake-on-LAN &amp; Relay</b> — Multi-NIC Magic Packet, LAN scan, Tailscale/SSH/Webhook relay &amp; setup guide</sub>
     </td>
   </tr>

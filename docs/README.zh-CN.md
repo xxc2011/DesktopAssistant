@@ -14,7 +14,7 @@
 > 一款软件替代「桌面整理 + Everything 搜索 + 截图贴图/录屏/OCR + 翻译 + 多剪贴板 + 加密便条 + 硬件监控 + 网络唤醒 + 鼠标连点 + 电脑清理大师 + 定时关机」十余款日常工具。
 
 <p align="center">
-  <img src="screenshots/desktop-overview.jpg" alt="桌面助手实机总览 — 半透明桌面格子、日历天气与硬件监控" width="100%" />
+  <img src="../screenshot/desktop-overview.jpg" alt="桌面助手实机总览 — 半透明桌面格子、日历天气与硬件监控" width="100%" />
 </p>
 
 ---
@@ -24,21 +24,21 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="screenshots/fast-search.jpg" alt="双击 Ctrl 极速搜索与正文预览" width="100%" /><br/>
+      <img src="../screenshot/fast-search.jpg" alt="双击 Ctrl 极速搜索与正文预览" width="100%" /><br/>
       <sub><b>极速秒搜（双击 Ctrl）</b> — 155 万索引秒级定位，支持搜正文与右侧高亮预览</sub>
     </td>
     <td width="50%" align="center">
-      <img src="screenshots/pc-cleaner.jpg" alt="电脑清理大师" width="100%" /><br/>
+      <img src="../screenshot/pc-cleaner.jpg" alt="电脑清理大师" width="100%" /><br/>
       <sub><b>电脑清理大师</b> — 三级风险分级、路径逐项打开、空间分析与聊天无损搬家</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="screenshots/settings-general.jpg" alt="5 大分组左侧导航设置窗口" width="100%" /><br/>
+      <img src="../screenshot/settings-general.jpg" alt="5 大分组左侧导航设置窗口" width="100%" /><br/>
       <sub><b>新版 5 分组侧边栏设置</b> — 18 个设置页清爽归纳，支持磨砂主题与独立透明度</sub>
     </td>
     <td width="50%" align="center">
-      <img src="screenshots/settings-wol.jpg" alt="网络唤醒与 Tailscale 中继" width="100%" /><br/>
+      <img src="../screenshot/settings-wol.jpg" alt="网络唤醒与 Tailscale 中继" width="100%" /><br/>
       <sub><b>网络唤醒（WoL）</b> — 局域网扫描、多网卡并发、Tailscale/SSH/Webhook 中继与分步指引</sub>
     </td>
   </tr>

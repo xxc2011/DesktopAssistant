@@ -11,7 +11,7 @@
 > 바탕화면 정리 + 고속 파일·본문 검색 + 스크린샷/핀 고정/녹화/OCR + 번역 + 다중 클립보드 + 암호화 메모 + 하드웨어 모니터 + Wake-on-LAN + 오토 클리커 + PC 클리너 + 예약 전원 관리를 하나로 통합했습니다.
 
 <p align="center">
-  <img src="screenshots/desktop-overview.jpg" alt="Desktop Assistant Overview" width="100%" />
+  <img src="../screenshot/desktop-overview.jpg" alt="Desktop Assistant Overview" width="100%" />
 </p>
 
 ---

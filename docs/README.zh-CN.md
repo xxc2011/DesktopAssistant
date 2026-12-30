@@ -2,19 +2,53 @@
 
 # 桌面助手 · Desktop Assistant (Rust Edition · v2.4.30)
 
-**纯正 Rust + Win32 + Direct2D + WinRT 原生打造 · 不到 10 MB 单文件绿色运行 · 零广告、零遥测、100% 本地隐私优先的 Windows 全能效率桌面。**
+**纯正 Rust + Win32 + Direct2D + WinRT 原生打造 · 约 11 MB 单文件绿色运行 · 零广告、零遥测、100% 本地隐私优先的 Windows 全能效率桌面。**
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
+[![Website](https://img.shields.io/badge/官网-xxc666.com-0EA5E9.svg)](https://xxc666.com)
+[![Download](https://img.shields.io/badge/下载-最新版_Windows_x64-10B981.svg)](https://dl.xxc666.com/DesktopAssistant.exe)
+
 </div>
 
-> 一款软件替代「桌面整理 + Everything 搜索 + 截图 OCR + 翻译 + 多剪贴板 + 加密便条 + 硬件监控 + 鼠标连点 + 电脑清理大师 + 定时关机」十余款日常工具。
+> 一款软件替代「桌面整理 + Everything 搜索 + 截图贴图/录屏/OCR + 翻译 + 多剪贴板 + 加密便条 + 硬件监控 + 网络唤醒 + 鼠标连点 + 电脑清理大师 + 定时关机」十余款日常工具。
+
+<p align="center">
+  <img src="screenshots/desktop-overview.jpg" alt="桌面助手实机总览 — 半透明桌面格子、日历天气与硬件监控" width="100%" />
+</p>
+
+---
+
+## 实机截图
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/fast-search.jpg" alt="双击 Ctrl 极速搜索与正文预览" width="100%" /><br/>
+      <sub><b>极速秒搜（双击 Ctrl）</b> — 155 万索引秒级定位，支持搜正文与右侧高亮预览</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/pc-cleaner.jpg" alt="电脑清理大师" width="100%" /><br/>
+      <sub><b>电脑清理大师</b> — 三级风险分级、路径逐项打开、空间分析与聊天无损搬家</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/settings-general.jpg" alt="5 大分组左侧导航设置窗口" width="100%" /><br/>
+      <sub><b>新版 5 分组侧边栏设置</b> — 18 个设置页清爽归纳，支持磨砂主题与独立透明度</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/settings-wol.jpg" alt="网络唤醒与 Tailscale 中继" width="100%" /><br/>
+      <sub><b>网络唤醒（WoL）</b> — 局域网扫描、多网卡并发、Tailscale/SSH/Webhook 中继与分步指引</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 为什么选择它？（核心爆点）
 
-1. **极致轻量与零打扰**：纯血 Rust 编译单文件仅约 **9.5 MB**，冷启动毫秒级；资源监控与电脑清理大师均采用**按需加载**，平时不常驻、关闭即释放内存。
+1. **极致轻量与零打扰**：纯血 Rust 编译单文件仅约 **11 MB**，冷启动毫秒级；资源监控与电脑清理大师均采用**按需加载**，平时不常驻、关闭即释放内存。
 2. **真·安全接管桌面**：开启后自动隐藏 Windows 原生乱七八糟的桌面图标（退出即自动恢复）；自带**三重窗口树/Z-Order 校验的桌面空白处右键菜单**（绝不误触其他软件窗口，且支持在桌面和托盘一键取消接管）。
 3. **跨分辨率 / 多显示器不乱跑**：支持 `4K` / `2K` / `1080p` 独立布局档案记忆与四角智能锚点，玩完游戏或外接副屏切回时，格子、日历与监控面板自动归位不遮挡任务栏。
 4. **100% 本地隐私优先**：所有配置、便条、剪贴板、索引均保存在本地，无任何后台上传；支持自定义目录或 U 盘便携模式，换新电脑可一键备份与跨机还原。
@@ -32,9 +66,9 @@
   - 🟢🟡🔴 三级风险分级清理（绝不触碰浏览器密码与 Cookie）；
   - 独立多核全盘空间分析 + 大文件 Top 50 + 原生 Shell 右键菜单；
   - **微信 / 企业微信 / QQ / 飞书 / 钉钉** 聊天记录与媒体一键无损迁移（原生 NTFS 目录联接，零丢数据、异常自动回滚），支持导出带对比图表的 `.xlsx` / `.pdf` 清理报告。
-- **📸 三模式截图 + 离线 OCR + 截图即翻译**：
+- **📸 截图 + 贴图置顶 + 区域录屏（GIF/MP4）+ 离线 OCR**：
   - 区域（`Alt+Z`）、全屏（`Alt+Shift+F`）、智能窗口精确无阴影捕获（`Alt+Shift+Z`）；
-  - 7 种标注工具 + Windows WinRT 离线识字 + 框选区域内直接一键翻译。
+  - 7 种标注工具、类 PixPin 置顶贴图、区域录屏导出 GIF/MP4、Windows WinRT 离线识字与框选区域内直接一键翻译。
 - **🌐 免费免 Key 文本与截图翻译**：内置 Google + MyMemory 双通道自动兜底，无需任何 API Key；支持 `Alt+T` 快捷翻译窗与中英自动识别互译。
 - **📋 多剪贴板连贴历史**：自动去重保存文本与 PNG 图片历史，支持快捷键顺序连贴与图文预览菜单。
 - **🔐 AES-256-GCM 加密便条 + Windows Hello**：支持指纹 / 人脸 / PIN 解锁、闲置自动锁定、从桌面隐藏与销毁，锁定状态下支持顶部栏拖动。
@@ -48,7 +82,7 @@
   - 一键纯黑熄屏省电防窥，可选开启**全键盘屏蔽锁**（仅再按原唤醒快捷键才恢复）。
 - **🖼️ 必应每日壁纸 & 亮度自适应**：自动拉取 30–60 天历史高清壁纸，并采样壁纸亮度智能调整桌面文字对比度。
 - **⏱️ SNTP 原子钟对时**：支持 Stratum 层级测速、内网 NTP 自动侦测与定时后台校时。
-- **⏰ 定时电源任务 & 🌐 全局网络代理**：支持定时关机/重启/睡眠/休眠（执行前 60 秒可取消或延后 15 分钟）；支持系统代理自动跟随或自定义 HTTP/HTTPS/SOCKS5，更新、翻译、天气、壁纸全局生效。
+- **⏰ 定时电源任务、⚡ 网络唤醒 & 🌐 全局网络代理**：支持定时关机/重启/睡眠/休眠（执行前 60 秒可取消或延后 15 分钟）；完整网络唤醒（局域网 ARP 扫描、SecureOn、定时开机、托盘菜单、内置带令牌 Tailscale/HTTP 中继服务、SSH/Webhook 远程唤醒）；支持系统代理自动跟随或自定义 HTTP/HTTPS/SOCKS5，更新、翻译、天气、壁纸全局生效。
 - **☁️ WebDAV 加密同步 & 跨机备份还原**：支持同步至坚果云 / Nextcloud，支持一键打包带诊断信息的脱敏排查包。
 - **🌍 11 国语言界面**：支持简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Português、Русский、Italiano。
 
